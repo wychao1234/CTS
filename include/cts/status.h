@@ -62,6 +62,10 @@ enum class Status : std::uint8_t {
 
   /// 版本不符：线格式版本未知，或文件资源版本与断点不匹配。
   kVersionMismatch = 14,
+
+  /// 对端没有登记该 resource_id（`FILE_OPEN` 指向不存在或已撤销的资源）。
+  /// 调用方：重试无用，先确认对方 `ProvideResource` 过。
+  kResourceNotFound = 15,
 };
 
 const char* ToString(Status status) noexcept;

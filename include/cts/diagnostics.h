@@ -46,10 +46,18 @@ struct LinkDiag {
   std::uint64_t frames_received = 0;
   /// 本端主动丢弃的帧（重组满、乱序、非法头）。
   std::uint64_t frames_dropped = 0;
+  /// 适配器报告的驱动/内核层丢帧（如 SocketCAN rx_overflow）。
+  /// 与 `frames_dropped` 分开——前者是链路的事，后者是我自己的事。
+  std::uint64_t driver_drops = 0;
   std::uint64_t frames_out_of_order = 0;
+  /// 目的节点号为 0 或非法而被丢弃的帧。
+  std::uint64_t invalid_dst = 0;
+  /// 因 split-horizon 被丢弃的帧（下一跳就在收到帧的这条链路上）。
+  std::uint64_t split_horizon_drop = 0;
   std::uint64_t reassembly_expired = 0;  ///< 半成品超时
   std::uint64_t reassembly_full = 0;     ///< 重组缓冲满，淘汰了最旧的半成品
-  std::uint64_t tx_queue_full = 0;       ///< 发送队列满（Send 返回 kUnreachable）
+  std::uint64_t tx_queue_full = 0;       ///< 发送队列满（Send 返回 kWouldBlock 且重试用尽）
+  std::uint64_t send_retries = 0;        ///< 因 kWouldBlock 重试的次数
   std::uint64_t ttl_expired = 0;         ///< TTL 归零丢弃，配成环的信号
   std::uint64_t no_route = 0;            ///< 转发表里没有目的节点
   std::uint64_t send_errors = 0;         ///< 适配器上报的链路错误
@@ -92,6 +100,14 @@ struct DiagSnapshot {
   std::uint64_t slow_callbacks = 0;    ///< 超过阈值的回调次数
   std::uint64_t slow_file_io = 0;      ///< 超过 200 µs 的文件读写次数
   std::uint64_t suppressed_logs = 0;   ///< 被限速压制的日志条数（压制不能是静默的）
+
+  /// 迟到的应答：请求号无匹配在途请求而被丢弃。
+  /// 出现说明静默期设短了，或对端在请求超时后仍回了应答。
+  std::uint64_t stale_responses = 0;
+  /// 目的设备上没有该应用而被丢弃的消息（会对请求方回 kNoSuchApp）。
+  std::uint64_t no_such_app = 0;
+  /// 文件会话因容量不足被拒绝。
+  std::uint64_t file_session_full = 0;
 
   /// 按 06-资源预算 的公式算出的内存上界；启动时即确定，运行期不变。
   std::uint64_t memory_bound_bytes = 0;

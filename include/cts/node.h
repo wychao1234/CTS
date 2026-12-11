@@ -121,11 +121,14 @@ class Node {
 
   /// 异步请求。回调在中间件线程执行。回调返回后 `response` 即失效。
   ///
+  /// `request_id` 可空；非空时回填本次调用分配的 16 位请求号，供 `Cancel` 撤销。
+  ///
   /// 超时后中间件会向对端发 `RPC_CANCEL`，并要求接收侧丢弃无匹配请求号的迟到
   /// 应答。**但中间件不自动重试**——只有调用方知道重复执行是否有害。
   Status Call(std::uint8_t dst_node, std::uint8_t dst_app,
               std::uint8_t app_type, ByteSpan payload,
-              std::uint32_t timeout_ms, ResponseCallback cb);
+              std::uint32_t timeout_ms, ResponseCallback cb,
+              std::uint16_t* request_id = nullptr);
 
   /// 同步请求。**只能在应用线程调用**；在中间件回调内调用会自死锁。
   ///
@@ -137,7 +140,7 @@ class Node {
                   std::uint32_t timeout_ms, MutableByteSpan response_out,
                   std::size_t* response_len);
 
-  /// 撤销一个在途请求。请求号即 `Call` 时由中间件分配的编号。
+  /// 撤销一个在途请求。`request_id` 来自 `Call` 的出参。
   Status Cancel(std::uint16_t request_id);
 
   /// **登记一个可被对端拉取的资源**（拉模型）。
@@ -152,8 +155,12 @@ class Node {
 
   /// 从对端**拉取**一个文件。
   ///
-  /// `expected_version` 用于校验续传边界是否为同一版本（0 表示不做版本化）；
-  /// 不符时返回 kVersionMismatch，调用方必须从 `start_offset = 0` 重来。
+  /// `expected_version` 用于校验续传边界是否为同一版本（0 表示不做版本化）。
+  /// **版本不符是异步发现的**（要等对端回 `FILE_OPEN_ACK`），因此不会体现在本
+  /// 方法的返回值里——它通过 `TransferCallback` 以
+  /// `(kFailed, kVersionMismatch)` 报回，调用方此时必须从 `start_offset = 0` 重来。
+  ///
+  /// 本方法同步返回的只有参数错误与容量不足两类。
   ///
   /// `writer` 必须存活到 `TransferCallback` 收到终态（且该回调返回）之后。
   /// 中间件在**事件循环线程**上调用 `FileWriter::Write`，实现必须保证
