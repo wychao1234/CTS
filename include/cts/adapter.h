@@ -12,7 +12,8 @@ namespace cts {
 using LinkId = std::uint8_t;
 
 /// 新链路上的链路帧初始 TTL。每经过一个中继递减，到 0 丢弃并计诊断。
-constexpr std::uint8_t kInitialTtl = 8;
+/// CAN 的帧 ID 里 TTL 占 3 位，故上限为 7。
+constexpr std::uint8_t kInitialTtl = 7;
 
 /// 链路地址。内容由链路自己解释：IP 放 4 字节地址 + 2 字节端口，
 /// CAN 放 4 字节 CAN ID，串口放 1 字节端口号，FC 放 3 字节 port ID。
