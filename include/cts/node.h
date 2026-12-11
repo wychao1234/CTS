@@ -75,20 +75,22 @@ class Node {
   /// 本实例的应用号，来自配置。
   std::uint8_t AppId() const;
 
-  /// 注册消息类型处理函数。msg_type 必须落在 0x10–0xFF（应用自定义区间），
-  /// 0x01–0x08 是中间件内部协议，注册会被拒绝。
-  Status RegisterHandler(std::uint8_t msg_type, RequestHandler handler);
+  /// 注册应用类型处理函数。`app_type` 取 1–15（线格式里是 4 位）。
+  ///
+  /// 内部类型（RPC_REQUEST / RPC_RESPONSE / RPC_CANCEL / FILE_*）由中间件自己
+  /// 填写与消费，应用不参与，也无法注册。
+  Status RegisterHandler(std::uint8_t app_type, RequestHandler handler);
 
   /// 异步请求。回调在中间件线程执行。回调返回后，response 的字节即失效，
   /// 需要保留时必须自行拷贝。
   Status Call(std::uint8_t dst_node, std::uint8_t dst_app,
-              std::uint8_t msg_type, ByteSpan payload,
+              std::uint8_t app_type, ByteSpan payload,
               std::uint32_t timeout_ms, ResponseCallback cb);
 
   /// 同步请求。**只能在应用线程调用**；在中间件回调内调用会自死锁。
   /// 应答长度写入 response_len；响应缓冲区不足时返回 kInvalidArgument。
   Status CallSync(std::uint8_t dst_node, std::uint8_t dst_app,
-                  std::uint8_t msg_type, ByteSpan payload,
+                  std::uint8_t app_type, ByteSpan payload,
                   std::uint32_t timeout_ms, MutableByteSpan response_out,
                   std::size_t* response_len);
 

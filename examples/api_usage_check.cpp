@@ -69,7 +69,7 @@ class Master {
 
   cts::Status Start() {
     return instance_->RegisterHandler(
-        0x10, [this](cts::ByteSpan request, cts::Responder& responder) {
+         /*app_type=*/1, [this](cts::ByteSpan request, cts::Responder& responder) {
           (void)request;
           pending_.push_back(std::move(responder));  // 暂不应答，等有任务
           return cts::Status::kOk;
@@ -96,7 +96,7 @@ void RunAgent(cts::Node* node) {
   std::size_t received = 0;
   const char* query = R"({"node":"C","ver":"1.0"})";
   const auto status = node->CallSync(
-      /*dst_node=*/1, /*dst_app=*/1, /*msg_type=*/0x10,
+      /*dst_node=*/1, /*dst_app=*/1, /*app_type=*/1,
       cts::ByteSpan(reinterpret_cast<const std::uint8_t*>(query), std::strlen(query)),
       /*timeout_ms=*/30'000, cts::MutableByteSpan(buffer, sizeof(buffer)),
       &received);
