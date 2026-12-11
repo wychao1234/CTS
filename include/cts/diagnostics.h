@@ -27,6 +27,10 @@ struct LogRecord {
   std::uint8_t src_node = 0;  ///< 与这条日志相关的节点，无则 0
   std::uint8_t dst_node = 0;
   std::uint16_t request_id = 0;
+  /// 与这条日志相关的消息长度（字节），无则 0。
+  /// 路径还原需要 (src, dst, request_id, 长度) 四元组对齐——中继无状态，
+  /// 没有这条就只能在多个节点的日志里瞎猜。
+  std::uint32_t message_bytes = 0;
 };
 
 using LogSink = std::function<void(const LogRecord&)>;
@@ -62,6 +66,9 @@ struct LinkDiag {
 /// 「在线但忙」区分开。
 struct PeerDiag {
   std::uint8_t node = 0;
+  /// 节点名，指向配置内的字符串，**实例存活期间有效**。
+  /// 存它是因为现场排障时「节点 7」远不如「LRU-C」有用。
+  const char* name = "";
   std::uint64_t messages_sent = 0;
   std::uint64_t messages_received = 0;
   std::uint64_t request_timeouts = 0;
@@ -71,6 +78,10 @@ struct PeerDiag {
 
 /// 整个实例的诊断快照。`Snapshot()` 填充它，可从任意线程调用。
 struct DiagSnapshot {
+  /// 快照生成时刻（单调时钟毫秒）。所有 `last_rx_ms` 与它同一基准——
+  /// 否则「离线判定」会算出负数。
+  std::uint64_t now_ms = 0;
+
   std::uint8_t node_id = 0;
   std::uint8_t app_id = 0;
   std::uint64_t uptime_ms = 0;
@@ -79,6 +90,8 @@ struct DiagSnapshot {
   std::uint64_t pending_requests = 0;  ///< 长轮询挂起数
   std::uint64_t file_sessions = 0;
   std::uint64_t slow_callbacks = 0;    ///< 超过阈值的回调次数
+  std::uint64_t slow_file_io = 0;      ///< 超过 200 µs 的文件读写次数
+  std::uint64_t suppressed_logs = 0;   ///< 被限速压制的日志条数（压制不能是静默的）
 
   /// 按 06-资源预算 的公式算出的内存上界；启动时即确定，运行期不变。
   std::uint64_t memory_bound_bytes = 0;

@@ -6,32 +6,39 @@
 
 机载设备分布在 IP、CAN、串口、IEEE 1394、FC-AE-ASM 等多种网络上。应用原先用 HTTP over IP 寻址，非 IP 设备只能由中间设备的厂家私自定义转发——跨网通信不可观测、不可控制。
 
-CTS 向上提供与网络无关的请求/应答与文件传输原语，寻址单位是 `(节点号, 应用号)` 而不是 IP:端口；向下经适配器接入各物理网络，并沿静态转发表逐跳转发。
+CTS 向上提供与网络无关的请求/应答与文件拉取原语，寻址单位是 `(节点号, 应用号)` 而不是 IP:端口；向下经适配器接入各物理网络，并沿静态转发表逐跳转发。
 
-## 目录
+## 文档
+
+| 文件 | 内容 |
+|---|---|
+| [GLOSSARY.md](GLOSSARY.md) | 领域词汇：设备/节点号/应用/链路/转发表/三层传输单位 |
+| [docs/01-模块划分.md](docs/01-模块划分.md) | 外部 seam 两个、内部模块十个、跨线程入口、中继重封装 |
+| [docs/02-线格式.md](docs/02-线格式.md) | 10 字节端到端头、CAN 29 位位域、分片重组、请求号生命周期 |
+| [docs/03-设计评审结论.md](docs/03-设计评审结论.md) | 第一轮四角色评审的结论与根因 |
+| [docs/04-文件传输协议.md](docs/04-文件传输协议.md) | 拉模型、会话号、两层 CRC、常量与算法 |
+| [docs/05-配置格式.md](docs/05-配置格式.md) | 文本源→二进制、C1–C11 启动校验、A/B 回滚 |
+| [docs/06-资源预算.md](docs/06-资源预算.md) | 内存上界公式、过载策略、优先级、文件 I/O 时间约束 |
+| [docs/07-诊断与日志.md](docs/07-诊断与日志.md) | 三层诊断快照、失败路径排查顺序、日志规范 |
+| [docs/08-交付与ABI.md](docs/08-交付与ABI.md) | 三个版本号、符号可见性、glibc 基线、验收六层 |
+| [docs/09-编码规范.md](docs/09-编码规范.md) | 命名、注释四段式、错误处理、所有权、测试组织 |
+| [docs/adr/](docs/adr/) | 0001–0006：六条难逆转的决策及其理由 |
+
+## 公共头文件
 
 ```
-include/cts/        公共头文件（应用只依赖这些）
-├── node.h          Node / Responder / RequestHandler
-├── adapter.h       Adapter / LinkCapabilities / LinkAddress
-├── file_transfer.h FileReader / FileWriter / TransferCallback
-├── status.h        Status
-└── bytes.h         ByteSpan / MutableByteSpan
-
-docs/
-├── 01-模块划分.md           模块边界与深度判断
-├── 02-线格式.md             端到端头、链路头、CAN 帧 ID 位域、完整例子
-└── adr/                     已定决策及其理由
-
-examples/
-└── api_usage_check.cpp      API 形状的编译验证
-
-work/               本地试验与临时输出（不入版本库）
+include/cts/
+├── node.h           Node / Responder / RequestContext / RequestHandler
+├── adapter.h        Adapter / ReceiveSink / LinkFrame / LinkCapabilities
+├── file_transfer.h  FileReader / FileWriter / TransferCallback
+├── diagnostics.h    DiagSnapshot / LinkDiag / PeerDiag / LogSink
+├── status.h         Status（取值已冻结）
+└── bytes.h          ByteSpan / MutableByteSpan
 ```
 
 ## 构建
 
-目标平台为嵌入式 Linux（ARM64 / AMD64），C++17，CMake。
+目标平台：嵌入式 Linux（ARM64 / AMD64），C++17，CMake。
 
 ```sh
 cmake -S . -B build -DCMAKE_CXX_STANDARD=17
@@ -42,7 +49,6 @@ cmake --build build
 
 ## 当前状态
 
-设计与接口草案阶段。尚无实现。
+**设计与接口草案阶段，尚无实现。** 公共头文件已通过编译检查（`-Wall -Wextra -Wpedantic` 零警告），线格式结论由 `work/prototype` 的一次性原型验证。
 
-- 领域词汇：[GLOSSARY.md](GLOSSARY.md)
-- 已定决策：[ADR 0001–0004](docs/adr/)
+`work/` 目录是本地试验与临时输出，不入版本库。
