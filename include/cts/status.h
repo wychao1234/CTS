@@ -57,7 +57,7 @@ enum class Status : std::uint8_t {
   /// **与 kUnreachable 区分**：这里链路是好的，只是这一刻发不出去。
   kWouldBlock = 12,
 
-  /// 配置加载或启动校验（C1–C11）失败。
+  /// 配置加载或启动校验（C1–C12）失败。
   kConfigError = 13,
 
   /// 版本不符：线格式版本未知，或文件资源版本与断点不匹配。

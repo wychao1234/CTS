@@ -141,7 +141,11 @@ class Node {
                   std::size_t* response_len);
 
   /// 撤销一个在途请求。`request_id` 来自 `Call` 的出参。
-  Status Cancel(std::uint16_t request_id);
+  ///
+  /// 请求号按 `(源应用, 目的应用)` 对独立编号（02-线格式），两个不同目的应用
+  /// 可以同时持有同一个号，所以**必须连目的端一起给**才能唯一定位。
+  Status Cancel(std::uint8_t dst_node, std::uint8_t dst_app,
+                std::uint16_t request_id);
 
   /// **登记一个可被对端拉取的资源**（拉模型）。
   ///
