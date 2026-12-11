@@ -136,7 +136,7 @@ int main() {
 
   std::unique_ptr<cts::Node> node;
   std::string error;
-  auto st = cts::Node::Create("/etc/cts/cts.conf", std::move(adapters), &node, &error);
+  auto st = cts::Node::Create("/etc/cts/cts-1-1.bin", std::move(adapters), &node, &error);
   if (st != cts::Status::kOk) {
     std::printf("创建实例失败: %s (%s)\n", cts::ToString(st), error.c_str());
     return 1;
