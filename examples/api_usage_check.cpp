@@ -24,7 +24,6 @@ class LoopbackAdapter final : public cts::Adapter {
     cts::LinkCapabilities c;
     c.max_payload = 1400;
     c.max_frag_index = 65536;
-    c.frame_arq = false;
     return c;
   }
 
