@@ -9,6 +9,7 @@
 
 #include "cts/adapter.h"
 #include "cts/bytes.h"
+#include "cts/diagnostics.h"
 #include "cts/file_transfer.h"
 #include "cts/status.h"
 
@@ -140,6 +141,18 @@ class Node {
   /// 存进自己的业务结构（例如「等哪个任务来了再回」），中间件负责在停机或
   /// 请求超时时把它收尾。
   std::size_t PendingRequestCount() const;
+
+  /// 取一份诊断快照。可从任意线程调用。
+  ///
+  /// 这是部署现场唯一的观测入口——没有它，「A 给 C 发消息超时」只能靠猜。
+  void Snapshot(DiagSnapshot* out) const;
+
+  /// 接管日志。传空 sink 表示关闭。
+  ///
+  /// 中间件只产出结构化字段（等级、模块、消息、相关节点与请求号），
+  /// **不负责时间戳与文件滚动**——宿主已有自己的日志体系，两边格式不同
+  /// 会让一次故障要在两份日志里对时间。
+  void SetLogSink(LogSink sink, LogLevel level);
 
   /// 停止全部链路与内部线程。析构时自动调用，重复调用无害。
   ///
