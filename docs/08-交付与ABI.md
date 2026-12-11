@@ -77,8 +77,8 @@
 /usr/lib/libcts.so           开发期软链
 /usr/include/cts/            6 个公共头
 /usr/bin/cts-config          配置生成与检查工具
-/etc/cts/cts.conf            本机配置
-/etc/cts/cts.conf.bak        上一份（启动回退用）
+/etc/cts/cts-<node>-<app>.bin   本实例配置
+/etc/cts/cts-<node>-<app>.bin.bak  上一份（启动回退用）
 ```
 
 与宿主现有部署约定（`deploy/` 下的 install 与 systemd 单元）对齐，不新造一套。
