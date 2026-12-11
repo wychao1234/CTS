@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -20,6 +21,10 @@ namespace cts {
 /// handler 可以把它留在手里，稍后从任意线程调用 Reply 完成应答。这正是长轮询的
 /// 实现基础：主控收到 query_task 但暂无任务时不应立即应答，而是把凭据存进待办表，
 /// 等真正下发任务时再 Reply。
+///
+/// 生命周期：handler 返回 kOk 且未 Reply 时，**必须把它 move 进自己的容器**；
+/// 此后中间件只在两种情况下会收尾它——实例停机，或该请求超时。两者都会让
+/// valid() 变为 false、Reply 返回 kNotRunning。
 class Responder {
  public:
   Responder() = default;
@@ -34,10 +39,11 @@ class Responder {
   Status Reply(ByteSpan payload);
 
   /// 放弃这次请求，调用方会收到 kRejected。同样只能成功一次。
+  /// reason 必须非 kOk。
   Status Abandon(Status reason);
 
-  /// 是否仍可应答。被 move 走、已 Reply/Abandon、或实例停机后返回 false。
-  bool valid() const noexcept { return impl_ != nullptr; }
+  /// 是否仍可应答。被 move 走、已 Reply/Abandon、请求超时、或实例停机后返回 false。
+  bool valid() const noexcept;
 
  private:
   friend class Node;
@@ -50,10 +56,10 @@ class Responder {
 /// 一次入站请求的来源信息。
 ///
 /// 中间件已经从端到端头解析出这些字段，**应用不必再把身份写进载荷**——
-/// 那正是评审指出的问题：写在载荷里的身份谁都能伪造。
+/// 写在载荷里的身份谁都能伪造。
 struct RequestContext {
   std::uint8_t src_node = 0;   ///< 发起方的节点号
-  std::uint8_t src_app = 0;    ///< 发起方的应用号
+  std::uint8_t src_app = 0;    ///< 发起方在该设备上的应用号
   std::uint8_t app_type = 0;   ///< 应用类型（注册时的那个编号）
   std::uint16_t request_id = 0;
 };
@@ -68,14 +74,17 @@ using RequestHandler = std::function<Status(const RequestContext& ctx,
                                             Responder& responder)>;
 
 /// 异步调用的应答回调。**在中间件线程上执行**，不得阻塞、不得调用任何同步接口、
-/// 不得重入中间件。
+/// 不得重入中间件。`response` 在回调返回前有效。
 using ResponseCallback = std::function<void(Status status, ByteSpan response)>;
 
-/// 中间件实例。应用侧唯一的 seam。
+/// 中间件实例。一个实例 = 一个 `(节点号, 应用号)`。应用侧唯一的 seam。
 ///
 /// 线程模型：库内部单线程事件循环，全部回调都在该线程上执行。应用从自己的线程
-/// 调用 Call / CallSync / SendFile 等接口是安全的；但**同步接口不得在中间件回调
-/// 内调用**，否则会自死锁。
+/// 调用 Call / CallSync / ReceiveFile 等接口是安全的；但**同步接口不得在中间件
+/// 回调内调用**，否则会自死锁。
+///
+/// 生命周期：`Create` 只做校验与组装（不碰硬件），`Start` 才启动适配器与事件循环。
+/// 这样 `RegisterHandler` / `SetLogSink` 一定在第一个帧到达之前完成。
 class Node {
  public:
   ~Node();
@@ -83,22 +92,25 @@ class Node {
   Node(const Node&) = delete;
   Node& operator=(const Node&) = delete;
 
-  /// 创建实例。config_path 指向配置生成器产出的二进制配置文件。
+  /// 校验配置、按名字绑定适配器、组装实例。**不启动任何链路**。
   ///
-  /// 适配器与配置里的链路**按名字绑定**（`Adapter::name()` 与 `links[].name`），
-  /// 两边的名字集合必须双向相等；不匹配即返回错误并指出是哪个名字。
+  /// 适配器与配置里的链路按名字绑定（`Adapter::name()` ↔ `links[].name`），
+  /// 两边名字集合必须双向相等。失败时返回错误，并把具体原因（哪个名字、
+  /// 哪条校验项）写入 `error`——启动校验失败必须有出口，否则现场只看到一个
+  /// 冷冰冰的失败码。
   ///
-  /// 配置校验失败（版本或校验和不符、字段越界）时返回错误且不创建实例——
-  /// 带着错误的转发表继续运行，比不启动危险得多。主文件损坏时会尝试同目录
-  /// 下的 `.bak` 备份，两份都坏才失败。
+  /// 主文件损坏时会尝试同目录下的 `.bak`，两份都坏才失败。
   static Status Create(const char* config_path,
                        std::vector<std::unique_ptr<Adapter>> adapters,
-                       std::unique_ptr<Node>* out);
+                       std::unique_ptr<Node>* out, std::string* error);
 
-  /// 本节点号，来自配置。
+  /// 启动全部链路与事件循环。可在 Create 之后、注册完 handler 再调用。
+  Status Start();
+
+  /// 本节点号（设备身份），来自配置。
   std::uint8_t NodeId() const;
 
-  /// 本实例的应用号，来自配置。
+  /// 本实例的应用号（设备内应用身份），来自配置。
   std::uint8_t AppId() const;
 
   /// 注册应用类型处理函数。`app_type` 取 1–15（线格式里是 4 位）。
@@ -107,27 +119,45 @@ class Node {
   /// 填写与消费，应用不参与，也无法注册。
   Status RegisterHandler(std::uint8_t app_type, RequestHandler handler);
 
-  /// 异步请求。回调在中间件线程执行。回调返回后，response 的字节即失效，
-  /// 需要保留时必须自行拷贝。
+  /// 异步请求。回调在中间件线程执行。回调返回后 `response` 即失效。
+  ///
+  /// 超时后中间件会向对端发 `RPC_CANCEL`，并要求接收侧丢弃无匹配请求号的迟到
+  /// 应答。**但中间件不自动重试**——只有调用方知道重复执行是否有害。
   Status Call(std::uint8_t dst_node, std::uint8_t dst_app,
               std::uint8_t app_type, ByteSpan payload,
               std::uint32_t timeout_ms, ResponseCallback cb);
 
   /// 同步请求。**只能在应用线程调用**；在中间件回调内调用会自死锁。
-  /// 应答长度写入 response_len；响应缓冲区不足时返回 kInvalidArgument。
+  ///
+  /// 应答长度写入 `response_len`。若应答超过 `response_out.size()`，返回
+  /// `kInvalidArgument` 且 **`response_len` 会被填成所需长度**——调用方据此
+  /// 扩容后重试即可，不必盲猜。
   Status CallSync(std::uint8_t dst_node, std::uint8_t dst_app,
                   std::uint8_t app_type, ByteSpan payload,
                   std::uint32_t timeout_ms, MutableByteSpan response_out,
                   std::size_t* response_len);
 
-  /// 发送一个文件。start_offset 非 0 表示续传——断点由应用持久化，
-  /// 中间件实例重启后不记得任何传输状态。
-  Status SendFile(std::uint8_t dst_node, std::uint8_t dst_app, ResourceId id,
-                  FileReader& reader, FileOffset start_offset,
-                  TransferCallback cb, TransferId* transfer_id);
+  /// 撤销一个在途请求。请求号即 `Call` 时由中间件分配的编号。
+  Status Cancel(std::uint16_t request_id);
 
-  /// 从对端拉取一个文件。`expected_version` 用于校验续传边界是否为同一版本
-  /// （0 表示不做版本化）；不符时对端拒绝，本端必须从 `start_offset = 0` 重来。
+  /// **登记一个可被对端拉取的资源**（拉模型）。
+  ///
+  /// 发送方不主动推文件，只声明「我这儿有 resource_id 这个资源」。对端发
+  /// `FILE_OPEN` 时中间件用这个 reader 供数。`reader` 必须存活到
+  /// `WithdrawResource` 或实例停机之后。
+  Status ProvideResource(ResourceId id, FileReader& reader);
+
+  /// 撤销登记。返回后中间件不再引用该 reader。
+  Status WithdrawResource(ResourceId id);
+
+  /// 从对端**拉取**一个文件。
+  ///
+  /// `expected_version` 用于校验续传边界是否为同一版本（0 表示不做版本化）；
+  /// 不符时返回 kVersionMismatch，调用方必须从 `start_offset = 0` 重来。
+  ///
+  /// `writer` 必须存活到 `TransferCallback` 收到终态（且该回调返回）之后。
+  /// 中间件在**事件循环线程**上调用 `FileWriter::Write`，实现必须保证
+  /// 单次调用 200 µs 内返回（见 06-资源预算「文件 I/O 时间约束」）。
   Status ReceiveFile(std::uint8_t dst_node, std::uint8_t dst_app,
                      ResourceId id, std::uint32_t expected_version,
                      FileWriter& writer, FileOffset start_offset,
@@ -137,27 +167,23 @@ class Node {
 
   /// 当前挂起的入站请求数（长轮询用）。
   ///
-  /// **挂起表由中间件持有**，应用不需要自己维护容器。应用只需把 Responder
-  /// 存进自己的业务结构（例如「等哪个任务来了再回」），中间件负责在停机或
-  /// 请求超时时把它收尾。
+  /// **挂起表由中间件持有**，应用不需要自己维护容器。
   std::size_t PendingRequestCount() const;
 
   /// 取一份诊断快照。可从任意线程调用。
-  ///
-  /// 这是部署现场唯一的观测入口——没有它，「A 给 C 发消息超时」只能靠猜。
   void Snapshot(DiagSnapshot* out) const;
 
-  /// 接管日志。传空 sink 表示关闭。
+  /// 接管日志。传空 sink 表示关闭。可在 Start 之前调用。
   ///
-  /// 中间件只产出结构化字段（等级、模块、消息、相关节点与请求号），
-  /// **不负责时间戳与文件滚动**——宿主已有自己的日志体系，两边格式不同
-  /// 会让一次故障要在两份日志里对时间。
+  /// 中间件只产出结构化字段，**不负责时间戳与文件滚动**——宿主已有自己的日志
+  /// 体系，两边格式不同会让一次故障要在两份日志里对时间。
   void SetLogSink(LogSink sink, LogLevel level);
 
-  /// 停止全部链路与内部线程。析构时自动调用，重复调用无害。
+  /// 停止事件循环与全部链路。析构时自动调用，重复调用无害。
   ///
-  /// 停机时会把所有挂起请求以 kNotRunning 结束，此后对它们的
-  /// Responder::Reply 返回 kNotRunning、valid() 变为 false。
+  /// **阻塞直到事件循环线程退出**。返回后不会再有任何回调被调用：挂起的入站请求
+  /// 以 kNotRunning 结束，出站的 Call / ReceiveFile 回调以 kNotRunning 收尾。
+  /// 应用可以在此之后安全销毁 FileReader / FileWriter。
   void Shutdown();
 
  private:

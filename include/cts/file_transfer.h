@@ -54,9 +54,9 @@ struct TransferProgress {
 
 enum class TransferState : std::uint8_t {
   kRunning = 0,
-  kDone,
-  kFailed,
-  kCancelled,
+  kDone = 1,
+  kFailed = 2,
+  kCancelled = 3,
 };
 
 /// 传输进度与终态回调。**在中间件线程上执行**，不得阻塞、不得重入。
