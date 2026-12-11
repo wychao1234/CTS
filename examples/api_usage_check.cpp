@@ -27,7 +27,10 @@ class LoopbackAdapter final : public cts::Adapter {
     return c;
   }
 
-  cts::Status Configure(cts::ByteSpan params) override {
+  cts::Status Configure(std::uint8_t node_id, std::uint8_t app_id,
+                        cts::ByteSpan params) override {
+    (void)node_id;
+    (void)app_id;
     (void)params;
     return cts::Status::kOk;
   }

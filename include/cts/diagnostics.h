@@ -55,7 +55,11 @@ struct LinkDiag {
   /// 因 split-horizon 被丢弃的帧（下一跳就在收到帧的这条链路上）。
   std::uint64_t split_horizon_drop = 0;
   std::uint64_t reassembly_expired = 0;  ///< 半成品超时
-  std::uint64_t reassembly_full = 0;     ///< 重组缓冲满，淘汰了最旧的半成品
+  /// 重组缓冲满，淘汰了最旧的半成品（容量问题）。
+  std::uint64_t reassembly_full = 0;
+  /// 单条消息超过本链路 `max_message_bytes` 被整份丢弃（对端/配置问题，**不是**容量问题）。
+  /// 与 `reassembly_full` 分开：前者说明「有人发了太大的东西」，后者说明「我的缓冲被挤爆了」。
+  std::uint64_t oversized_message = 0;
   std::uint64_t tx_queue_full = 0;       ///< 发送队列满（Send 返回 kWouldBlock 且重试用尽）
   std::uint64_t send_retries = 0;        ///< 因 kWouldBlock 重试的次数
   std::uint64_t ttl_expired = 0;         ///< TTL 归零丢弃，配成环的信号

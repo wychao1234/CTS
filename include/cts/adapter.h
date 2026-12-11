@@ -109,7 +109,13 @@ class Adapter {
 
   /// 接收配置里本链路的参数块（原样字节，格式由适配器与 cts-config 约定）。
   /// 由 Node 在 Start 之前调用一次。适配器不得持有该切片的引用。
-  virtual Status Configure(ByteSpan params) {
+  ///
+  /// `node_id` / `app_id` 是本实例的身份——回环适配器靠它决定 bind 哪个端点，
+  /// 其它适配器一般用不到。
+  virtual Status Configure(std::uint8_t node_id, std::uint8_t app_id,
+                           ByteSpan params) {
+    (void)node_id;
+    (void)app_id;
     (void)params;
     return Status::kOk;
   }
