@@ -46,13 +46,25 @@ class Responder {
   std::shared_ptr<Impl> impl_;
 };
 
+/// 一次入站请求的来源信息。
+///
+/// 中间件已经从端到端头解析出这些字段，**应用不必再把身份写进载荷**——
+/// 那正是评审指出的问题：写在载荷里的身份谁都能伪造。
+struct RequestContext {
+  std::uint8_t src_node = 0;   ///< 发起方的节点号
+  std::uint8_t src_app = 0;    ///< 发起方的应用号
+  std::uint8_t app_type = 0;   ///< 应用类型（注册时的那个编号）
+  std::uint16_t request_id = 0;
+};
+
 /// 请求处理函数。**在中间件线程上执行**，不得阻塞、不得重入中间件。
 ///
 /// 返回值语义：
 ///   - kOk     已受理。若未调用 responder.Reply()，视为稍后应答（长轮询）。
 ///   - 其他    拒收。responder 被自动 Abandon，调用方收到 kRejected。
-using RequestHandler =
-    std::function<Status(ByteSpan request, Responder& responder)>;
+using RequestHandler = std::function<Status(const RequestContext& ctx,
+                                            ByteSpan request,
+                                            Responder& responder)>;
 
 /// 异步调用的应答回调。**在中间件线程上执行**，不得阻塞、不得调用任何同步接口、
 /// 不得重入中间件。

@@ -20,8 +20,7 @@ class LoopbackAdapter final : public cts::Adapter {
   cts::LinkCapabilities capabilities() const override {
     cts::LinkCapabilities c;
     c.max_payload = 1400;
-    c.reliable = true;
-    c.ordered = true;
+    c.frame_arq = false;
     c.has_return_path = true;
     return c;
   }
@@ -76,8 +75,11 @@ class Master {
 
   cts::Status Start() {
     return instance_->RegisterHandler(
-         /*app_type=*/1, [this](cts::ByteSpan request, cts::Responder& responder) {
+         /*app_type=*/1, [this](const cts::RequestContext& ctx,
+                                cts::ByteSpan request,
+                                cts::Responder& responder) {
           (void)request;
+          std::printf("来自节点 %u 应用 %u 的请求\n", ctx.src_node, ctx.src_app);
           pending_.push_back(std::move(responder));  // 暂不应答，等有任务
           return cts::Status::kOk;
         });
