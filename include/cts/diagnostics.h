@@ -60,6 +60,10 @@ struct LinkDiag {
   /// 单条消息超过本链路 `max_message_bytes` 被整份丢弃（对端/配置问题，**不是**容量问题）。
   /// 与 `reassembly_full` 分开：前者说明「有人发了太大的东西」，后者说明「我的缓冲被挤爆了」。
   std::uint64_t oversized_message = 0;
+  /// 同一 `(链路, stream_id)` 又来 SOT，旧半成品被丢弃重建。
+  /// 这是「流号区间配错 / 总线上两个发送方撞号」最直接的信号——
+  /// 正常运行时它应当恒为 0。
+  std::uint64_t reassembly_restart = 0;
   std::uint64_t tx_queue_full = 0;       ///< 发送队列满（Send 返回 kWouldBlock 且重试用尽）
   std::uint64_t send_retries = 0;        ///< 因 kWouldBlock 重试的次数
   std::uint64_t ttl_expired = 0;         ///< TTL 归零丢弃，配成环的信号
