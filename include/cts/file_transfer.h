@@ -21,6 +21,12 @@ class FileReader {
 
   virtual FileOffset Size() const = 0;
 
+  /// 资源版本，可选，默认 0 表示"不做版本化"。
+  ///
+  /// 用于续传时校验对端文件是否为同一版本：版本不符时接收方必须从 0 重来，
+  /// 不得在旧偏移上续传（否则会把两个版本的内容拼在一起）。
+  virtual std::uint32_t Version() const { return 0; }
+
   /// 从 offset 读最多 out.size 字节，实际读到的字节数写入 read_len。
   /// 返回 kOk 且 read_len == 0 表示已到末尾。
   virtual Status Read(FileOffset offset, MutableByteSpan out,

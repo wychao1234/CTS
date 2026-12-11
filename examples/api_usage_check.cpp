@@ -19,30 +19,37 @@ class LoopbackAdapter final : public cts::Adapter {
  public:
   cts::LinkCapabilities capabilities() const override {
     cts::LinkCapabilities c;
-    c.max_frame_size = 1400;
+    c.max_payload = 1400;
     c.reliable = true;
     c.ordered = true;
     c.has_return_path = true;
     return c;
   }
 
-  cts::Status Start(cts::LinkId link, cts::ReceiveCallback on_frame) override {
+  int wake_fd() const override { return -1; }
+
+  cts::Status Start(cts::LinkId link, cts::ReceiveSink& sink) override {
     link_ = link;
-    on_frame_ = std::move(on_frame);
+    sink_ = &sink;
     return cts::Status::kOk;
   }
 
-  void Stop() override { on_frame_ = nullptr; }
+  void Stop() override { sink_ = nullptr; }
 
-  cts::Status Send(const cts::LinkAddress& dst, cts::ByteSpan frame) override {
+  std::size_t Drain() override { return 0; }
+
+  cts::Status Send(const cts::LinkAddress& dst,
+                   const cts::LinkFrame& frame) override {
     (void)dst;
     (void)frame;
     return cts::Status::kOk;
   }
 
+  cts::LinkStats stats() const override { return {}; }
+
  private:
   cts::LinkId link_ = 0;
-  cts::ReceiveCallback on_frame_;
+  cts::ReceiveSink* sink_ = nullptr;
 };
 
 // ---------- 文件写入者：写进内存 ----------
@@ -108,7 +115,8 @@ void RunAgent(cts::Node* node) {
   MemoryWriter writer;
   cts::TransferId transfer_id = 0;
   const auto file_status = node->ReceiveFile(
-      /*dst_node=*/1, /*dst_app=*/1, /*resource_id=*/1u, writer,
+      /*dst_node=*/1, /*dst_app=*/1, /*resource_id=*/1u, /*expected_version=*/0,
+      writer,
       /*start_offset=*/0,
       [](cts::TransferId id, cts::TransferState, cts::Status,
          const cts::TransferProgress& progress) {

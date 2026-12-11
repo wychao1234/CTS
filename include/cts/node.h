@@ -22,12 +22,21 @@ namespace cts {
 class Responder {
  public:
   Responder() = default;
+  Responder(Responder&&) noexcept = default;
+  Responder& operator=(Responder&&) noexcept = default;
+  Responder(const Responder&) = delete;
+  Responder& operator=(const Responder&) = delete;
 
-  /// Reply 与 Abandon 二选一，各只能成功调用一次。重复调用返回 kInvalidArgument。
+  /// 完成应答。**载荷在返回前被复制**，调用方不必保留自己的缓冲。
+  /// 可从任意线程调用。只能成功一次：再次调用返回 kInvalidArgument；
+  /// 实例已停机或该请求已超时则返回 kNotRunning。
   Status Reply(ByteSpan payload);
-  void Abandon(Status reason);
 
-  bool valid() const { return impl_ != nullptr; }
+  /// 放弃这次请求，调用方会收到 kRejected。同样只能成功一次。
+  Status Abandon(Status reason);
+
+  /// 是否仍可应答。被 move 走、已 Reply/Abandon、或实例停机后返回 false。
+  bool valid() const noexcept { return impl_ != nullptr; }
 
  private:
   friend class Node;
@@ -100,14 +109,26 @@ class Node {
                   FileReader& reader, FileOffset start_offset,
                   TransferCallback cb, TransferId* transfer_id);
 
-  /// 从对端拉取一个文件。
+  /// 从对端拉取一个文件。`expected_version` 用于校验续传边界是否为同一版本
+  /// （0 表示不做版本化）；不符时对端拒绝，本端必须从 `start_offset = 0` 重来。
   Status ReceiveFile(std::uint8_t dst_node, std::uint8_t dst_app,
-                     ResourceId id, FileWriter& writer, FileOffset start_offset,
+                     ResourceId id, std::uint32_t expected_version,
+                     FileWriter& writer, FileOffset start_offset,
                      TransferCallback cb, TransferId* transfer_id);
 
   Status CancelTransfer(TransferId transfer_id);
 
+  /// 当前挂起的入站请求数（长轮询用）。
+  ///
+  /// **挂起表由中间件持有**，应用不需要自己维护容器。应用只需把 Responder
+  /// 存进自己的业务结构（例如「等哪个任务来了再回」），中间件负责在停机或
+  /// 请求超时时把它收尾。
+  std::size_t PendingRequestCount() const;
+
   /// 停止全部链路与内部线程。析构时自动调用，重复调用无害。
+  ///
+  /// 停机时会把所有挂起请求以 kNotRunning 结束，此后对它们的
+  /// Responder::Reply 返回 kNotRunning、valid() 变为 false。
   void Shutdown();
 
  private:
