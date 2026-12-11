@@ -84,8 +84,12 @@ class Node {
 
   /// 创建实例。config_path 指向配置生成器产出的二进制配置文件。
   ///
+  /// 适配器与配置里的链路**按名字绑定**（`Adapter::name()` 与 `links[].name`），
+  /// 两边的名字集合必须双向相等；不匹配即返回错误并指出是哪个名字。
+  ///
   /// 配置校验失败（版本或校验和不符、字段越界）时返回错误且不创建实例——
-  /// 带着错误的转发表继续运行，比不启动危险得多。
+  /// 带着错误的转发表继续运行，比不启动危险得多。主文件损坏时会尝试同目录
+  /// 下的 `.bak` 备份，两份都坏才失败。
   static Status Create(const char* config_path,
                        std::vector<std::unique_ptr<Adapter>> adapters,
                        std::unique_ptr<Node>* out);

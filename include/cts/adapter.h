@@ -94,6 +94,13 @@ class Adapter {
  public:
   virtual ~Adapter() = default;
 
+  /// 链路名，必须与配置 `links[].name` 一致。
+  ///
+  /// `Node::Create` 按**名字**把适配器与配置里的链路绑定，而不是按传入
+  /// 向量的下标——下标绑定意味着少注册、多注册或顺序变化都会导致全机
+  /// 转发错乱，且启动自检查不出来。名字不匹配直接拒绝启动。
+  virtual const char* name() const = 0;
+
   virtual LinkCapabilities capabilities() const = 0;
 
   /// 若本链路有可轮询的描述符（eventfd / socket / tty），返回它，中间件用它

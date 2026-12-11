@@ -17,6 +17,8 @@ namespace {
 // ---------- 最简适配器：本机回环 ----------
 class LoopbackAdapter final : public cts::Adapter {
  public:
+  const char* name() const override { return "ip-ab"; }
+
   cts::LinkCapabilities capabilities() const override {
     cts::LinkCapabilities c;
     c.max_payload = 1400;
