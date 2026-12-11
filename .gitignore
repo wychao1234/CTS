@@ -1,0 +1,32 @@
+# 构建产物
+build/
+code/build/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+*.o
+*.a
+*.so
+*.so.*
+*.d
+
+# 本地试验与临时输出（与项目 1/2 的 work/ 约定一致）
+work/
+temp/
+tmp/
+*.log
+*.pid
+
+# 第三方源码（按锁文件重新拉取，不入库）
+third_party/*/
+!third_party/*.lock
+!third_party/README.md
+
+# 编辑器与系统
+.vs/
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+Desktop.ini

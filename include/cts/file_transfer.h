@@ -1,0 +1,61 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+
+#include "cts/bytes.h"
+#include "cts/status.h"
+
+namespace cts {
+
+/// 资源的稳定标识。协议里的续传、定位、并发都靠它，与文件名无关。
+using ResourceId = std::uint32_t;
+using FileOffset = std::uint64_t;
+using TransferId = std::uint32_t;
+
+/// 文件传输的发送侧数据源。中间件不碰文件系统（ADR-0002 的连带决定），
+/// 读写全部经由这两个抽象。
+class FileReader {
+ public:
+  virtual ~FileReader() = default;
+
+  virtual FileOffset Size() const = 0;
+
+  /// 从 offset 读最多 out.size 字节，实际读到的字节数写入 read_len。
+  /// 返回 kOk 且 read_len == 0 表示已到末尾。
+  virtual Status Read(FileOffset offset, MutableByteSpan out,
+                      std::size_t* read_len) = 0;
+};
+
+/// 文件传输的接收侧目的地。
+class FileWriter {
+ public:
+  virtual ~FileWriter() = default;
+
+  virtual Status Write(FileOffset offset, ByteSpan data) = 0;
+
+  /// 整份校验通过后调用一次。实现应在此处把临时数据落定。
+  virtual Status Finalize() = 0;
+
+  /// 传输失败或取消时调用。实现应丢弃已写入的临时数据。
+  virtual void Abort() = 0;
+};
+
+struct TransferProgress {
+  FileOffset offset = 0;
+  FileOffset total = 0;
+};
+
+enum class TransferState : std::uint8_t {
+  kRunning = 0,
+  kDone,
+  kFailed,
+  kCancelled,
+};
+
+/// 传输进度与终态回调。**在中间件线程上执行**，不得阻塞、不得重入。
+using TransferCallback = std::function<void(TransferId id, TransferState state,
+                                            Status status,
+                                            const TransferProgress& progress)>;
+
+}  // namespace cts
