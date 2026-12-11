@@ -60,6 +60,12 @@ enum class TransferState : std::uint8_t {
 };
 
 /// 传输进度与终态回调。**在中间件线程上执行**，不得阻塞、不得重入。
+///
+/// 次数契约：**终态（`kDone` / `kFailed` / `kCancelled`）恰好一次；进度（`kRunning`）
+/// 0..N 次**。应用只能在终态回调返回后释放 `FileWriter` / `FileReader`。
+///
+/// `Finalize` 的语义是「把数据落定」，会被在终态之前调用一次；它允许毫秒到秒级，
+/// 不受 `Write` 的 200 µs 约束。若它返回失败，终态为 `(kFailed, kIo)`。
 using TransferCallback = std::function<void(TransferId id, TransferState state,
                                             Status status,
                                             const TransferProgress& progress)>;
