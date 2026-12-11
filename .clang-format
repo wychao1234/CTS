@@ -1,0 +1,13 @@
+# CTS C++ 编码规范 —— 格式部分由 clang-format 强制
+BasedOnStyle: Google
+Standard: c++17
+IndentWidth: 2
+ColumnLimit: 80
+AccessModifierOffset: -1
+DerivePointerAlignment: false
+PointerAlignment: Left
+NamespaceIndentation: None
+AllowShortFunctionsOnASingleLine: Inline
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+CommentPragmas: '^ NOLINT'
