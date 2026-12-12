@@ -194,6 +194,10 @@ typedef struct cts_diag_snapshot {
     /* 文件会话因容量不足被拒绝。 */
     uint64_t file_session_full;
 
+    /* 挂起请求表满（长轮询把 0x0009.pending_requests 个槽位占满）而拒绝的入站请求数。
+     * 与 `suppressed_logs` 分开：它是**容量**问题，不是日志限速。 */
+    uint64_t pending_full;
+
     /* 按 06-资源预算 的公式算出的内存上界；启动时即确定，运行期不变。 */
     uint64_t memory_bound_bytes;
 

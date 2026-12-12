@@ -29,7 +29,7 @@ static loopback_adapter g_loopback = {
 
 static const char* loopback_name(void* self) {
     (void)self;
-    return "loop-1";
+    return "loop-a"; /* 必须等于配置里 links[].name（示例配置的那条回环链路） */
 }
 
 static const cts_link_caps* loopback_capabilities(void* self) {

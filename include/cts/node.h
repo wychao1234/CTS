@@ -81,6 +81,13 @@ typedef struct cts_target {
  * 为什么是 36 位而不是 32：总签发量 = 槽位数 × 2^序列位。按 256 个挂起槽位算，
  * 32 位只有 1.1×10^12 次（10k req/s 下 3.5 年就耗尽，耗尽后长轮询彻底失效）；
  * 36 位是 1.8×10^13 次（同速率下 57 年），在设备寿命内不必再考虑耗尽。
+ *
+ * **耗尽时的行为（写死，不留未定义）**：
+ * - 实例标识 12 位用尽（同一进程第 4097 次成功 create）→ `cts_node_create` 返回
+ *   `CTS_NO_MEMORY`，err_buffer 写明原因；
+ * - 某槽位序列回绕 → 该槽位永久退役；所有槽位都退役 → 不再签发新凭据；
+ * - 挂起表满（`0x0009.pending_requests` 个槽位全占）→ 新入站请求直接回
+ *   `RPC_RESPONSE(CTS_NO_MEMORY)`，并计 `cts_diag_snapshot.pending_full`。
  */
 typedef uint64_t cts_responder;
 
@@ -390,10 +397,12 @@ CTS_API cts_status cts_node_withdraw_resource(cts_node* node,
  * start_offset 是「应用自己持久化的断点」，**可以是任意字节偏移**：块大小由对端
  * 决定、只在 FILE_OPEN_ACK 里回来（而且可能每次不同），所以要求应用先对齐是做不到的。
  * 对端的处理方式是**把起点向下取整到本次 block_size 的整数倍**，并把这个实际起点
- * 放回 FILE_OPEN_ACK；写入与 CRC 都以实际起点为准。应用拿进度回调里的 offset 更新
- * 自己的断点即可，不需要知道块大小。**对端的资源版本**也通过进度回调的
- * `resource_version` 交给应用——那是接收侧拿到版本号的唯一途径，续传时原样回传给
- * 下次调用的 `expected_version`。
+ * 放回 FILE_OPEN_ACK；写入与 CRC 都以实际起点为准。
+ * **断点怎么更新**：RUNNING 期的 `progress.offset` 只是「已写入 writer 的偏移」，
+ * **不代表已落盘**，不能拿它当断点；断点只在终态 `CTS_TRANSFER_DONE` 之后用当时的
+ * `progress.offset` 持久化，除非应用自己保证 `write_at` 的数据已落盘。
+ * **对端的资源版本**通过 `progress.resource_version` 交给应用——那是接收侧拿到版本号
+ * 的唯一途径，续传时原样回传给下次调用的 `expected_version`。
  *
  * 本函数同步返回的只有参数错误与容量不足两类。
  *

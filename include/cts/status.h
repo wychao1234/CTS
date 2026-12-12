@@ -86,8 +86,10 @@ enum {
      * 调用方：具体原因在 cts_node_create 的 err_buffer 里，不要只看这个码。 */
     CTS_CONFIG_ERROR = 13,
 
-    /* 版本不符：线格式版本未知，或文件资源版本与断点不匹配。
-     * 调用方：后者必须从 start_offset = 0 重来。 */
+    /* 版本不符：**文件资源版本与断点不匹配**（对端在 FILE_OPEN_ACK 里回的就是这个码）。
+     * 注意线格式版本未知不走这里——那条路径对端版本未知、回什么格式都可能解不了，
+     * 只能计 `bad_version` 并丢弃（见 02-线格式）。
+     * 调用方：必须从 `start_offset = 0` 重来。 */
     CTS_VERSION_MISMATCH = 14,
 
     /* 对端没有登记该 resource_id（FILE_OPEN 指向不存在或已撤销的资源）。
