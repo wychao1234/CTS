@@ -12,6 +12,7 @@
 #include "cts/bytes.h"
 #include "cts/diagnostics.h"
 #include "cts/file_transfer.h"
+#include "cts/export.h"
 #include "cts/status.h"
 
 namespace cts {
@@ -30,7 +31,7 @@ namespace cts {
 /// `Reply`/`Abandon` 返回 `kNotRunning`），但**从不替应用应答**。
 ///
 /// 因此两句话不矛盾：**应用必须持容器；中间件的表只用于收尾。**
-class Responder {
+class CTS_API Responder {
  public:
   Responder() = default;
   Responder(Responder&&) noexcept = default;
@@ -90,7 +91,7 @@ using ResponseCallback = std::function<void(Status status, ByteSpan response)>;
 ///
 /// 生命周期：`Create` 只做校验与组装（不碰硬件），`Start` 才启动适配器与事件循环。
 /// 这样 `RegisterHandler` / `SetLogSink` 一定在第一个帧到达之前完成。
-class Node {
+class CTS_API Node {
  public:
   ~Node();
 

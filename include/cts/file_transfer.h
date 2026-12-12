@@ -4,6 +4,7 @@
 #include <functional>
 
 #include "cts/bytes.h"
+#include "cts/export.h"
 #include "cts/status.h"
 
 namespace cts {
@@ -15,7 +16,7 @@ using TransferId = std::uint32_t;
 
 /// 文件传输的发送侧数据源。中间件不碰文件系统（ADR-0002 的连带决定），
 /// 读写全部经由这两个抽象。
-class FileReader {
+class CTS_API FileReader {
  public:
   virtual ~FileReader() = default;
 
@@ -34,7 +35,7 @@ class FileReader {
 };
 
 /// 文件传输的接收侧目的地。
-class FileWriter {
+class CTS_API FileWriter {
  public:
   virtual ~FileWriter() = default;
 

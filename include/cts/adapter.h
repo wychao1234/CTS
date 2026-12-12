@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "cts/bytes.h"
+#include "cts/export.h"
 #include "cts/status.h"
 
 namespace cts {
@@ -73,7 +74,7 @@ struct LinkStats {
 };
 
 /// 适配器把收到的帧交给中间件的入口。由中间件实现，适配器只调用。
-class ReceiveSink {
+class CTS_API ReceiveSink {
  public:
   virtual ~ReceiveSink() = default;
 
@@ -94,7 +95,7 @@ class ReceiveSink {
 /// 帧序契约：中间件要求交给 Fragmenter 的链路帧**按序**。适配器必须保证
 /// 交付顺序与接收顺序一致——CAN、串行链路、回环都天然满足；无法保证的链路
 /// （如并行多通道）必须由适配器自行重排后再交付。
-class Adapter {
+class CTS_API Adapter {
  public:
   virtual ~Adapter() = default;
 
