@@ -107,15 +107,24 @@ class Adapter {
 
   virtual LinkCapabilities capabilities() const = 0;
 
-  /// 接收配置里本链路的参数块（原样字节，格式由适配器与 cts-config 约定）。
-  /// 由 Node 在 Start 之前调用一次。适配器不得持有该切片的引用。
+  /// 接收本链路的绑定信息。由 Node 在 Start 之前调用一次。
   ///
-  /// `node_id` / `app_id` 是本实例的身份——回环适配器靠它决定 bind 哪个端点，
-  /// 其它适配器一般用不到。
-  virtual Status Configure(std::uint8_t node_id, std::uint8_t app_id,
+  /// 参数含义：
+  /// - `link`     本链路的编号（配置里分配，0–15）
+  /// - `node_id` / `app_id`  本实例身份（回环适配器靠它派生自己的 socket 路径）
+  /// - `local`    **本端链路地址**——IP 适配器据此 bind `addr:port`，串口据此打开
+  ///              `/dev/ttySx`，FC 据此绑定 port ID。这是适配器唯一的地址来源，
+  ///              它自己不会去读配置文件。
+  /// - `params`   本链路的硬件参数块（按 `type` 定长，见 05-配置格式）
+  ///
+  /// 三者都不会被适配器持有引用的必要——实现应在返回前把它需要的部分复制走。
+  virtual Status Configure(LinkId link, std::uint8_t node_id,
+                           std::uint8_t app_id, const LinkAddress& local,
                            ByteSpan params) {
+    (void)link;
     (void)node_id;
     (void)app_id;
+    (void)local;
     (void)params;
     return Status::kOk;
   }

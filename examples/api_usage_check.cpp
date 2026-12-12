@@ -27,10 +27,13 @@ class LoopbackAdapter final : public cts::Adapter {
     return c;
   }
 
-  cts::Status Configure(std::uint8_t node_id, std::uint8_t app_id,
+  cts::Status Configure(cts::LinkId link, std::uint8_t node_id,
+                        std::uint8_t app_id, const cts::LinkAddress& local,
                         cts::ByteSpan params) override {
+    (void)link;
     (void)node_id;
     (void)app_id;
+    local_ = local;
     (void)params;
     return cts::Status::kOk;
   }
@@ -62,6 +65,7 @@ class LoopbackAdapter final : public cts::Adapter {
  private:
   cts::LinkId link_ = 0;
   cts::ReceiveSink* sink_ = nullptr;
+  cts::LinkAddress local_{};
 };
 
 // ---------- 文件读取者：内存缓冲 ----------
