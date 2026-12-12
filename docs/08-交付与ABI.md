@@ -17,24 +17,44 @@
 ## 符号可见性
 
 - 编译加 `-fvisibility=hidden -fvisibility-inlines-hidden`；
-- 只有公共头里的类型显式导出：`#define CTS_API __attribute__((visibility("default")))`；
+- 公共头里的每个**函数**用 `CTS_API` 显式导出；类型（结构体、`typedef`、不透明前向声明）
+  不需要标——它们不产生符号；
 - 内部符号（`src/` 下的模块）一律不导出。
 
 理由：动态库交付时，暴露的符号越多，版本升级越容易踩到应用侧的符号冲突，链接时间也越长。
+C 接口之后这条更容易守住：导出的符号表里只该有 `cts_` 开头的名字。
 
-## C++ ABI 约束
+## C ABI 约束
 
-动态库交付意味着**应用与库必须用兼容的编译器与标准库**。这条必须写进集成文档，不能指望用户自己撞出来：
+公共头是**纯 C 接口**（[ADR-0007](./adr/0007-公共头改为C接口.md)）：不暴露任何 C++ 类型，
+因此**不依赖 libstdc++ 的 ABI**。这消掉了一整类问题——逐台 OTA 期间新旧库共存时，
+「应用与库的 C++ 运行时不一致」不再是风险。
 
 | 约束 | 取值 |
 |---|---|
-| C++ 标准 | C++17 |
-| 标准库 | libstdc++（GCC），**`_GLIBCXX_USE_CXX11_ABI = 1`** |
-| 异常 | 库内部不用异常传播错误（`Status` 全部返回码）；但需与应用的 `-fno-exceptions` 设置一致 |
-| `libstdc++` 链接方式 | **未决，见 [ADR-0007](./adr/0007-静态libstdc++与C++公共类型.md)**：静态链接与「公共头暴露 C++ 标准库类型」组合有 ABI 风险，必须在写实现前选定其一 |
-| RTTI | 需要（`dynamic_cast` 用于模块内部多态）|
+| 公共头语言 | C11（`-std=c11 -Wall -Wextra -Wpedantic -Werror`）；C++ 调用方直接 `#include`，靠头里的 `extern "C"` 包裹，不需要额外包装 |
+| 实现语言 | C++17（`src/` 内部），**不跨越 seam** |
+| 导出的 ABI | 只有 C 符号：`cts_*` 函数 + 固定布局的 POD 结构体 |
+| `libstdc++` 链接方式 | **静态链接进 `libcts.so`**（`-static-libstdc++ -static-libgcc`），宿主机器不需要安装对应版本的 `.so` |
+| 异常 | 不跨 seam。库内部也不用异常传播错误（全部返回码）；标准库仍可能抛，在库边界统一 `try/catch` 转成返回码 |
+| RTTI | 需要（`src/` 内部对适配器实现做类型判定）——纯实现细节，不是 ABI 契约 |
+| `_GLIBCXX_USE_CXX11_ABI` | **不再是对外约束**，只影响库自身与静态 libstdc++ 的匹配；同一工具链编译即一致 |
 
-不走 C 接口而是 C++ ABI 的代价就在这里。如果将来要发给第三方厂家集成，建议**再加一层 C 接口包装**——那条路上 ABI 稳定性重要得多。当前先不付这个成本。
+三条必须守住的 ABI 边界：
+
+1. 公共头里出现任何 C++ 构造（`std::`、`class`、`enum class`、`namespace`）都算 ABI 破坏，
+   `work/verify.sh` 的第 2 节会拦；
+2. 结构体字段的顺序/类型/宽度是 ABI 的一部分，改一个就要升 soname；
+3. 回调函数表（`cts_adapter` / `cts_file_reader` / `cts_file_writer`）的成员顺序同样是 ABI——
+   增删成员或改签名必须升 soname。因为没有「结构体大小」版本字段，这个顺序是硬契约。
+
+静态链接 libstdc++ 的代价：库体积增加（多一份 libstdc++），且将来若引入外挂 `.so` 形式的
+第三方组件，会与它自带的 libstdc++ 有两份副本。当前没有这种组件；引入时重新评估这一条。
+
+为什么现在付这个成本：`-static-libstdc++` 单独用，只解决「目标机缺 `.so`」；配上 C 接口才同时
+解决「ABI 不一致」。两者一次付清，比先发一版 C++ ABI 再改要便宜得多——后者意味着所有应用
+重新编译并逐台重新验证。
+
 
 ## 工具链基线
 
@@ -68,14 +88,15 @@
 | 是否所有目标机同一种发行版 | 首次交付前 | 可能要出两份构建 |
 | 包形态（deb / rpm / 裸拷贝） | 装部署脚本时 | 安装脚本要改 |
 
-**`_GLIBCXX_USE_CXX11_ABI` 与 libstdc++ 静态链接这两条，必须在第一次交付前确定**——事后再改就是所有应用重新编译。
+**libstdc++ 静态链接已定**（ADR-0007）。仍然必须在第一次交付前确定的只有 glibc 基线与
+`_GLIBCXX_USE_CXX11_ABI` 的库内取值（后者只影响库自身编译，不再是对外 ABI 约束）。
 
 ## 安装布局
 
 ```
 /usr/lib/libcts.so.1         动态库（soname 指向它）
 /usr/lib/libcts.so           开发期软链
-/usr/include/cts/            6 个公共头
+/usr/include/cts/            7 个公共头
 /usr/bin/cts-config          配置生成与检查工具
 /etc/cts/cts-<node>-<app>.bin   本实例配置
 /etc/cts/cts-<node>-<app>.bin.bak  上一份（启动回退用）
@@ -97,14 +118,14 @@
 | 产物 | 说明 |
 |---|---|
 | `libcts.so.1` | 动态库 |
-| `include/cts/*.h` | 6 个公共头：`node.h` `adapter.h` `file_transfer.h` `status.h` `bytes.h` `diagnostics.h` |
+| `include/cts/*.h` | 7 个公共头（纯 C 接口）：`node.h` `adapter.h` `file_transfer.h` `status.h` `bytes.h` `diagnostics.h` `export.h` |
 | `cts-config` | 配置生成 / dump / lint / diff |
 | `cts-sim` | 仿真器（虚拟链路适配器，同时是生产用的回环适配器）|
 | 集成文档 | 工具链与 ABI 约束、安装布局、配置流程、运维手册 |
 
 ## 验收标准
 
-评审指出「唯一存在的验收是 `api_usage_check.cpp`」。定义如下：
+评审指出「唯一存在的验收是 `api_usage_check.c`」。定义如下：
 
 | 层次 | 内容 | 门槛 |
 |---|---|---|
@@ -119,6 +140,5 @@
 
 ## 还没定的
 
-- 是否要提供 C 接口包装（取决于是否给第三方厂家集成）。
 - `cts-sim` 是否随产品交付，还是只在开发期存在。
 - 目标机最老那台的 glibc 基线（首次交付前提供即可，见上节）。

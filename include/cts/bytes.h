@@ -1,26 +1,26 @@
 #pragma once
 
-#include <cstddef>
-#include <cstdint>
+#include <stddef.h>
+#include <stdint.h>
 
-namespace cts {
+#include "cts/export.h"
 
-/// 只读字节视图。C++17 没有 std::span，自定义一个最小版本。
-struct ByteSpan {
-  const std::uint8_t* data = nullptr;
-  std::size_t size = 0;
+CTS_BEGIN_DECLS
 
-  ByteSpan() = default;
-  ByteSpan(const std::uint8_t* d, std::size_t n) : data(d), size(n) {}
-};
+/* 只读字节视图。
+ *
+ * 永远是**借用**：不拥有内存，不释放。约定为「在产生它的那次调用/回调返回前有效」，
+ * 需要保留必须自己复制（公共接口里凡涉及异步的都单独写明了存活到哪个回调返回）。
+ */
+typedef struct cts_bytes {
+    const uint8_t* data;
+    size_t size;
+} cts_bytes;
 
-/// 可写字节视图。
-struct MutableByteSpan {
-  std::uint8_t* data = nullptr;
-  std::size_t size = 0;
+/* 可写字节视图。同样是借用。 */
+typedef struct cts_mut_bytes {
+    uint8_t* data;
+    size_t size;
+} cts_mut_bytes;
 
-  MutableByteSpan() = default;
-  MutableByteSpan(std::uint8_t* d, std::size_t n) : data(d), size(n) {}
-};
-
-}  // namespace cts
+CTS_END_DECLS

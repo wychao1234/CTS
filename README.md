@@ -20,28 +20,32 @@ CTS 向上提供与网络无关的请求/应答与文件拉取原语，寻址单
 | [docs/05-配置格式.md](docs/05-配置格式.md) | 文本源→二进制、C1–C12 启动校验、A/B 回滚 |
 | [docs/06-资源预算.md](docs/06-资源预算.md) | 内存上界公式、过载策略、优先级、文件 I/O 时间约束 |
 | [docs/07-诊断与日志.md](docs/07-诊断与日志.md) | 三层诊断快照、失败路径排查顺序、日志规范 |
-| [docs/08-交付与ABI.md](docs/08-交付与ABI.md) | 三个版本号、符号可见性、glibc 基线、验收六层 |
-| [docs/09-编码规范.md](docs/09-编码规范.md) | 命名、注释四段式、错误处理、所有权、测试组织 |
-| [docs/adr/](docs/adr/) | 0001–0006：六条难逆转的决策及其理由 |
+| [docs/08-交付与ABI.md](docs/08-交付与ABI.md) | 三个版本号、符号可见性、C ABI 与静态 libstdc++、glibc 基线、验收六层 |
+| [docs/09-编码规范.md](docs/09-编码规范.md) | C 接口约定、命名分界线、注释四段式、错误处理、所有权、测试组织 |
+| [docs/adr/](docs/adr/) | 0001–0007：七条难逆转的决策及其理由 |
 
 ## 公共头文件
 
+**纯 C 接口**（ADR-0007）：C11 与 C++17 都能直接 `#include`，不暴露任何 C++ 类型，
+不依赖 libstdc++ 的 ABI。
+
 ```
 include/cts/
-├── node.h           Node / Responder / RequestContext / RequestHandler
-├── adapter.h        Adapter / ReceiveSink / LinkFrame / LinkCapabilities
-├── file_transfer.h  FileReader / FileWriter / TransferCallback
-├── diagnostics.h    DiagSnapshot / LinkDiag / PeerDiag / LogSink
-├── status.h         Status（取值已冻结）
-└── bytes.h          ByteSpan / MutableByteSpan
+├── node.h           cts_node / cts_responder / cts_peer / cts_target / cts_request_handler
+├── adapter.h        cts_adapter / cts_receive_sink / cts_link_frame / cts_link_caps
+├── file_transfer.h  cts_file_reader / cts_file_writer / cts_transfer_cb
+├── diagnostics.h    cts_diag_snapshot / cts_link_diag / cts_peer_diag / cts_log_sink_fn
+├── status.h         cts_status（取值已冻结）
+├── bytes.h          cts_bytes / cts_mut_bytes
+└── export.h         CTS_API / CTS_BEGIN_DECLS
 ```
 
 ## 构建
 
-目标平台：嵌入式 Linux（ARM64 / AMD64），C++17，CMake。
+目标平台：嵌入式 Linux（ARM64 / AMD64）。**公共头是 C11，实现是 C++17**，CMake。
 
 ```sh
-cmake -S . -B build -DCMAKE_CXX_STANDARD=17
+cmake -S . -B build
 cmake --build build
 ```
 
@@ -49,6 +53,8 @@ cmake --build build
 
 ## 当前状态
 
-**设计与接口草案阶段，尚无实现。** 公共头文件已通过编译检查（`-Wall -Wextra -Wpedantic` 零警告），线格式结论由 `work/prototype` 的一次性原型验证。
+**设计与接口草案阶段，尚无实现。** 公共头已按 C11 通过编译检查
+（`-Wall -Wextra -Wpedantic -Werror`），并验证 C++17 也能直接 include；线格式结论由
+`work/prototype` 的一次性原型验证。每轮改动后跑 `work/verify.sh`。
 
 `work/` 目录是本地试验与临时输出，不入版本库。
