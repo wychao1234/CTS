@@ -22,9 +22,14 @@ namespace cts {
 /// 实现基础：主控收到 query_task 但暂无任务时不应立即应答，而是把凭据存进待办表，
 /// 等真正下发任务时再 Reply。
 ///
-/// 生命周期：handler 返回 kOk 且未 Reply 时，**必须把它 move 进自己的容器**；
-/// 此后中间件只在两种情况下会收尾它——实例停机，或该请求超时。两者都会让
-/// valid() 变为 false、Reply 返回 kNotRunning。
+/// 生命周期：handler 返回 kOk 且未 Reply 时，**必须把它 move 进自己的容器**——
+/// 应用持有它，中间件不代管。
+///
+/// 中间件内部维护的只是「待收尾凭据的弱引用表」，用途仅两个：实例停机、请求超时。
+/// 这两件事发生时，中间件把对应 Responder 置为失效（`valid()` 变 false、
+/// `Reply`/`Abandon` 返回 `kNotRunning`），但**从不替应用应答**。
+///
+/// 因此两句话不矛盾：**应用必须持容器；中间件的表只用于收尾。**
 class Responder {
  public:
   Responder() = default;
@@ -193,9 +198,10 @@ class Node {
 
   Status CancelTransfer(TransferId transfer_id);
 
-  /// 当前挂起的入站请求数（长轮询用）。
+  /// 当前挂起的入站请求数（长轮询用），只读计数。
   ///
-  /// **挂起表由中间件持有**，应用不需要自己维护容器。
+  /// **应用必须自己持有 Responder 容器**（见 Responder 的生命周期说明）——这个
+  /// 方法只是让应用能观测「现在积压了多少」，不能代替容器。
   std::size_t PendingRequestCount() const;
 
   /// 取一份诊断快照。可从任意线程调用。
