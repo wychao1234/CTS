@@ -101,9 +101,18 @@ typedef struct cts_file_writer {
      * user 原样回传给 done，中间件不解释、不释放。 */
     cts_status (*finalize)(void* self, cts_finalize_done done, void* user);
 
-    /* 【可为 NULL，等价于「什么都不做」】传输失败或取消时调用。实现应丢弃已写入的
-     * 临时数据。
-     * 与 finalize 互斥：**各自最多调用一次**，且不会在一次传输里都出现。 */
+    /* 【可为 NULL，等价于「什么都不做」】传输失败或取消时调用，用于丢弃已写入的
+     * 临时数据（也可能用于关闭文件句柄）。
+     *
+     * **调用时机**（写死，避免重复释放与悬空）：
+     *   - 成功路径：write_at×N → finalize → done(CTS_OK) → 终态 DONE；
+     *     **不会再调用 abort**（finalize 已接管落定与清理）。
+     *   - 失败路径：write_at 失败 / finalize 立即返回失败 / done 报错 / finalize 超时
+     *     → **调用 abort 一次** → 终态 FAILED。也就是说 **abort 可能在 finalize 之后
+     *     被调用**——实现必须容忍「finalize 已调用过之后再收到一次 abort」
+     *     （例如把清理做成幂等：指针判空、关闭后置空）。
+     *   - 取消路径：abort 一次。
+     * abort 本身不返回状态：清理失败没有补救动作，只能打日志。 */
     void (*abort)(void* self);
 } cts_file_writer;
 
@@ -111,7 +120,7 @@ typedef struct cts_file_writer {
 typedef uint8_t cts_transfer_state;
 
 enum {
-    CTS_TRANSFER_RUNNING = 0,   /* 进度：已落定字节数推进了。0..N 次 */
+    CTS_TRANSFER_RUNNING = 0,   /* 进度：已写入 writer 的字节数推进了（不代表已落盘）。0..N 次 */
 
     /* 终态：全部数据已写入且 finalize 成功。**必须等价于「已落定」**——
      * 若 finalize 之前就报 DONE，续传会静默跳过未落盘区间。 */
@@ -126,8 +135,23 @@ enum {
 };
 
 typedef struct cts_transfer_progress {
-    uint64_t offset;   /* 已确认落定的字节数 */
-    uint64_t total;    /* 目标总字节数（对端在 FILE_OPEN_ACK 里给的） */
+    /* 已写入 writer 的**绝对文件偏移**。
+     * **不代表已落盘**：数据可能还在 writer 的内存缓冲里，要等 finalize 完成才算落定。
+     * 因此应用**不要把 RUNNING 的 offset 当断点持久化**——断电后会续传到一个没落盘的
+     * 位置，整份 CRC 也救不回来。断点在收到 DONE 之后持久化，或由应用自己保证
+     * write_at 数据已持久化（见 04-文件传输协议）。 */
+    uint64_t offset;
+
+    /* 目标总字节数（对端在 FILE_OPEN_ACK 里给的）。 */
+    uint64_t total;
+
+    /* 对端的资源版本（FILE_OPEN_ACK 里给的 `resource_version`；对端不做版本化时为 0）。
+     *
+     * **这是应用唯一能拿到版本号的途径**：`cts_node_receive_file` 的 `expected_version`
+     * 是入参，`cts_file_reader.version` 是发送侧的实现细节，都不经过接收侧应用。
+     * 应用要把「本文件已到哪一版」持久化，就得在终态或首个 RUNNING 回调里把它存下来，
+     * 下次续传原样传给 `expected_version`——否则每次都要从 0 开始。 */
+    uint32_t resource_version;
 } cts_transfer_progress;
 
 /* 传输进度与终态回调。

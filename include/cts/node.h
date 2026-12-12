@@ -391,7 +391,9 @@ CTS_API cts_status cts_node_withdraw_resource(cts_node* node,
  * 决定、只在 FILE_OPEN_ACK 里回来（而且可能每次不同），所以要求应用先对齐是做不到的。
  * 对端的处理方式是**把起点向下取整到本次 block_size 的整数倍**，并把这个实际起点
  * 放回 FILE_OPEN_ACK；写入与 CRC 都以实际起点为准。应用拿进度回调里的 offset 更新
- * 自己的断点即可，不需要知道块大小。
+ * 自己的断点即可，不需要知道块大小。**对端的资源版本**也通过进度回调的
+ * `resource_version` 交给应用——那是接收侧拿到版本号的唯一途径，续传时原样回传给
+ * 下次调用的 `expected_version`。
  *
  * 本函数同步返回的只有参数错误与容量不足两类。
  *

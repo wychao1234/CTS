@@ -248,6 +248,8 @@ int main(void) {
     char error[256];
 
     adapters[0] = &g_loopback_vtable;
+    /* 一条链路一个适配器实例（adapter.h 的 1:1 规则）。真实配置里有 N 条链路就要
+     * 注册 N 个；这里只演示一条回环链路。 */
 
     status = cts_node_create(kConfigPath, adapters, 1, &node, error, sizeof(error));
     if (status != CTS_OK) {
@@ -324,7 +326,8 @@ int main(void) {
             status = cts_node_receive_file(
                 node, target, /*resource_id=*/1u, /*expected_version=*/1,
                 &g_writer_vtable,
-                /*start_offset=*/0, /* 必须是块边界倍数，见 node.h 的说明 */
+                /*start_offset=*/0, /* 任意字节偏移；实际起点由对端向下对齐后
+                                     * 在 FILE_OPEN_ACK 回填，见 node.h */
                 on_transfer, /*user=*/NULL, &transfer_id);
             if (status != CTS_OK) {
                 printf("拉取失败: %s\n", cts_status_str(status));
