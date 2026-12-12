@@ -12,6 +12,17 @@ CTS_BEGIN_DECLS
 /* 链路编号，由中间件在启动时按配置分配，取值 0–15。 */
 typedef uint8_t cts_link_id;
 
+/* 链路类型码。**取值与 0x0003 链路表的 type 字段一致**（05-配置格式）。
+ * 适配器必须在 cts_adapter.type 里申报自己实现的类型；中间件把它与配置比对，
+ * 不符就拒绝启动（否则一个 CAN 适配器会按 IP 的布局去解析 params，静默绑错介质）。 */
+enum {
+    CTS_LINK_TYPE_IP = 1,
+    CTS_LINK_TYPE_CAN = 2,
+    CTS_LINK_TYPE_SERIAL = 3,
+    CTS_LINK_TYPE_FC = 4,
+    CTS_LINK_TYPE_LOOPBACK = 5,
+};
+
 /* 新链路上的链路帧初始 TTL。每经过一个中继递减，到 0 丢弃并计诊断。
  * CAN 帧 ID 里 TTL 占 3 位，故上限为 7。 */
 enum { CTS_INITIAL_TTL = 7 };
@@ -137,6 +148,14 @@ typedef struct cts_receive_sink {
 typedef struct cts_adapter {
     /* 实现方自己的上下文，原样回传给下面每个成员。**可为 NULL**。 */
     void* self;
+
+    /* 【必需】本适配器实现的链路类型，取 `CTS_LINK_TYPE_*` 之一。
+     *
+     * 中间件用它做两件校验（都返回 CTS_CONFIG_ERROR，err_buffer 写明名字）：
+     * 配置 0x0003 里该链路的 `type` 必须等于它；`params` 长度必须等于该类型的定长
+     * （`fc` 除外，它自带 len(2) 前缀，由适配器自行校验）。
+     * 申报类型与实现不符是**配置事故的常见来源**（例如把 CAN 适配器挂到 ip 链路上）。 */
+    uint8_t type;
 
     /* 【必需】链路名，必须与配置 links[].name 一致。
      *

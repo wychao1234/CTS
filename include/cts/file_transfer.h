@@ -52,13 +52,24 @@ typedef struct cts_file_reader {
                           size_t* read_len);
 } cts_file_reader;
 
+/* 落定完成的回调（配合 cts_file_writer.finalize）。
+ *
+ * 线程：**可从任意线程调用**；中间件负责把它转投到自己的事件循环，因此
+ * cts_transfer_cb 仍然只会在中间件线程上被回调。
+ * 次数：每个 finalize 只认第一次调用；之后再调用被忽略。
+ * 所有权：不传任何指针，无需复制。
+ * 错误语义：status 就是 finalize 的结果，非 CTS_OK 会让传输以
+ * (CTS_TRANSFER_FAILED, 该状态) 收尾。 */
+typedef void (*cts_finalize_done)(void* user, cts_status status);
+
 /* ---------------------------------------------------------------------------
  * 接收侧目的地
  *
  * 生命周期：结构体与其 self 必须存活到 cts_transfer_cb 收到终态**且该回调返回之后**。
  *
  * 线程：所有成员在中间件线程上执行，不得阻塞、不得重入中间件、
- * 不得调用任何公共 cts_* 接口。
+ * 不得调用任何公共 cts_* 接口（唯一例外是 finalize 的完成回调规定可从任意线程调，
+ * 见下）。
  *
  * 缺失处理：`cts_node_receive_file` 会检查必需成员是否为空，缺失返回
  * CTS_INVALID_ARGUMENT。
@@ -74,11 +85,21 @@ typedef struct cts_file_writer {
      * 错误：返回非 CTS_OK 会让传输以 (CTS_TRANSFER_FAILED, 该状态) 收尾。 */
     cts_status (*write_at)(void* self, uint64_t offset, cts_bytes data);
 
-    /* 【必需】整份校验通过后调用一次。实现应在此处把临时数据落定（rename/fsync 之类）。
-     * **允许毫秒到秒级**，不受 write_at 的 200 µs 约束；有独立超时
-     * （配置 0x0009 的 finalize_timeout_ms，默认 30 s）。
-     * 返回失败则终态为 (CTS_TRANSFER_FAILED, CTS_IO)。 */
-    cts_status (*finalize)(void* self);
+    /* 【必需】请求把已写入的临时数据落定（rename / fsync / 刷缓存）。
+     *
+     * **异步完成式**：本函数必须立即返回（不得等落盘完成），落定完成后调用
+     * `done(user, status)`——可从实现自己的线程调。这是刻意的：一块慢盘的 fsync
+     * 可以有秒级，而它发生在事件循环线程上；同步等就把整条事件循环（所有链路的
+     * 收发、所有定时器）一起卡住。中间件在收到完成通知前不回 FILE_COMPLETE_ACK，
+     * 对端按 COMPLETE 阶段预算重发（见 04-文件传输协议）。
+     *
+     * 超时：超过配置 0x0009 的 `finalize_timeout_ms`（默认 30000）仍未调用 done，
+     * 中间件按失败处理：终态 (CTS_TRANSFER_FAILED, CTS_IO)，并调用 abort。
+     *
+     * 返回非 CTS_OK 表示「已经失败，别再等完成回调」——终态同样是
+     * (CTS_TRANSFER_FAILED, 该状态)。
+     * user 原样回传给 done，中间件不解释、不释放。 */
+    cts_status (*finalize)(void* self, cts_finalize_done done, void* user);
 
     /* 【可为 NULL，等价于「什么都不做」】传输失败或取消时调用。实现应丢弃已写入的
      * 临时数据。

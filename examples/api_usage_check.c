@@ -89,6 +89,7 @@ static void loopback_stats(void* self, cts_link_stats* out) {
 
 static const cts_adapter g_loopback_vtable = {
     .self = &g_loopback,
+    .type = CTS_LINK_TYPE_LOOPBACK, /* 必填：中间件用它和配置的 type 比对 */
     .name = loopback_name,
     .capabilities = loopback_capabilities,
     .configure = loopback_configure,
@@ -168,9 +169,14 @@ static cts_status writer_write_at(void* self, uint64_t offset, cts_bytes data) {
     return CTS_OK;
 }
 
-static cts_status writer_finalize(void* self) {
+static cts_status writer_finalize(void* self, cts_finalize_done done,
+                                  void* user) {
     (void)self;
-    return CTS_OK; /* 真实实现应在此 rename/fsync */
+    /* 异步完成式：这里没活可干，直接回调成功。
+     * 真实实现应把落盘任务丢给自己的线程，落定后再 done(user, status)——
+     * 绝不能在事件循环线程上等 fsync。 */
+    done(user, CTS_OK);
+    return CTS_OK;
 }
 
 static void writer_abort(void* self) {

@@ -20,12 +20,17 @@ typedef struct cts_node cts_node;
 /* ---------------------------------------------------------------------------
  * 空指针约定（对本头里所有函数成立，例外逐条注明）
  *
- * - `node` 为 NULL：返回 `CTS_INVALID_ARGUMENT`；返回 void 的函数为空操作
- *   （只有 `cts_node_destroy` 与 `cts_node_snapshot` 属于后者）。
+ * - `node` 为 NULL：
+ *      - 返回 `cts_status` 的函数返回 `CTS_INVALID_ARGUMENT`；
+ *      - 返回 void 的函数里，`cts_node_destroy` / `cts_node_shutdown` /
+ *        `cts_node_snapshot` / `cts_node_set_log_sink` **是空操作**；
+ *      - 返回查表值的函数返回安全值：`cts_node_id` / `cts_node_app_id` /
+ *        `cts_node_pending_request_count` 返回 0，`cts_responder_valid` 返回 0。
  * - 其它入参指针为 NULL：返回 `CTS_INVALID_ARGUMENT`，除非该函数的注释写明
  *   「可为 NULL」。
  * - 出参指针为 NULL：返回 `CTS_INVALID_ARGUMENT`，除非写明「可为 NULL」。
- * - 返回 void 的函数不会失败；它们对 NULL 参数要么空操作、要么未定义（逐条注明）。
+ * - `cts_bytes` 的 `data == NULL`：合法，等价于空载荷（`size` 必须为 0，
+ *   否则返回 `CTS_INVALID_ARGUMENT`）。
  *
  * 为什么写死：C 没有引用与异常，NULL 是唯一没被类型系统挡住的参数错误；不写死
  * 就会在一种实现里返回错误码，在另一种实现里直接段错误。
@@ -65,14 +70,17 @@ typedef struct cts_target {
  * 有效性范围：token 只对**产生它的那个实例**有效。拿到别的实例上用不会打到无关请求，
  * 而是返回 `CTS_NOT_RUNNING`。「永不复用」靠下面的位宽约定保证（实现必须照此）：
  *
- *     | 实例标识 16 位 | 槽位 16 位 | 序列 32 位 |
+ *     | 实例标识 12 位 | 槽位 16 位 | 序列 36 位 |
  *
- * - **实例标识**：进程内**单调递增**的计数器，**禁止**由 `cts_node` 的地址或小序号派生
- *   （地址会被复用，旧 token 就会在新建实例上「撞上」一个无关请求）；
- * - **槽位**：pending 表的下标，数量 = 配置 `0x0009` 的 `pending_requests`；
- * - **序列**：每个槽位独立的 32 位计数器，**回绕时该槽位永久退役**（不再分配）。
- *   因此任何 token 在实例寿命内不会被复用——这是「失效后永不复用」的可证明版本，
- *   而不是一句愿望。
+ * - **实例标识**：进程内**单调递增**的计数器（最多 4096 个实例），**禁止**由
+ *   `cts_node` 的地址或小序号派生（地址会被复用，旧 token 就会在新建实例上
+ *   「撞上」一个无关请求）；
+ * - **槽位**：pending 表的下标，数量 = 配置 `0x0009` 的 `pending_requests`（≤ 65535）；
+ * - **序列**：每个槽位独立的 36 位计数器，**回绕时该槽位永久退役**（不再分配）。
+ *
+ * 为什么是 36 位而不是 32：总签发量 = 槽位数 × 2^序列位。按 256 个挂起槽位算，
+ * 32 位只有 1.1×10^12 次（10k req/s 下 3.5 年就耗尽，耗尽后长轮询彻底失效）；
+ * 36 位是 1.8×10^13 次（同速率下 57 年），在设备寿命内不必再考虑耗尽。
  */
 typedef uint64_t cts_responder;
 
@@ -129,8 +137,14 @@ typedef void (*cts_response_cb)(void* user, cts_status status, cts_bytes respons
  *   - CTS_NO_MEMORY        复制载荷时内存不足。
  * 注意：「重复应答」返回的是 CTS_NOT_RUNNING 而不是参数错误——凭据一旦用掉就作废，
  * 与「超时后迟到应答」是同一种局面，应用只需要一种处理分支。
- * 应答的超时窗口以**收到请求时**为准（由发起方的 timeout 决定）；应用慢到发起方
- * 放弃之后就只会拿到 CTS_NOT_RUNNING。
+ *
+ * **凭据的寿命**是两个定时器里**先到的那个**：
+ *   - 接收侧自己的入站超时：该链路 `0x0004 kind=3 request_timeout_ms`，缺省用
+ *     `0x0009 inbound_request_timeout_ms`；到点中间件自行回 `RPC_RESPONSE(CTS_TIMEOUT)`
+ *     并作废凭据；
+ *   - 发起侧放弃：发起方 `timeout_ms` 到点后发 `RPC_CANCEL`，本端收到即作废凭据。
+ *   线上头里没有超时字段，所以「以发起方为准」在协议上做不到——上面这条才是可实现的。
+ * 应用慢到两者之一发生之后就只会拿到 CTS_NOT_RUNNING。
  */
 CTS_API cts_status cts_responder_reply(cts_node* node, cts_responder responder,
                                        cts_bytes payload);
@@ -373,17 +387,19 @@ CTS_API cts_status cts_node_withdraw_resource(cts_node* node,
  * 返回值里——它通过 callback 以 (CTS_TRANSFER_FAILED, CTS_VERSION_MISMATCH) 报回，
  * 调用方此时必须从 start_offset = 0 重来。
  *
- * start_offset 是「应用自己持久化的断点」。**它必须是块边界的整数倍**：对端在
- * FILE_OPEN 里发现不对齐时回 FILE_OPEN_ACK(CTS_INVALID_ARGUMENT)，本次拉取以
- * (CTS_TRANSFER_FAILED, CTS_INVALID_ARGUMENT) 收尾。断点向下取整到块边界这一步
- * 由调用方做（块大小可能每次不同，见 04-文件传输协议），中间件不替它猜。
+ * start_offset 是「应用自己持久化的断点」，**可以是任意字节偏移**：块大小由对端
+ * 决定、只在 FILE_OPEN_ACK 里回来（而且可能每次不同），所以要求应用先对齐是做不到的。
+ * 对端的处理方式是**把起点向下取整到本次 block_size 的整数倍**，并把这个实际起点
+ * 放回 FILE_OPEN_ACK；写入与 CRC 都以实际起点为准。应用拿进度回调里的 offset 更新
+ * 自己的断点即可，不需要知道块大小。
  *
  * 本函数同步返回的只有参数错误与容量不足两类。
  *
  * 生命周期：writer 结构体及其 self 必须存活到 callback 收到终态**且该回调返回之后**。
  * 中间件在**事件循环线程**上调用 writer->write_at，实现必须保证单次调用 200 µs
- * 内返回（见 06-资源预算「文件 I/O 时间约束」）；finalize 有独立的额度
- * （0x0009 的 `finalize_timeout_ms`，默认 30 s）。
+ * 内返回（见 06-资源预算「文件 I/O 时间约束」）；`writer->finalize` 是**异步完成式**
+ * （立即返回，完成后调 done），因此慢盘不会卡住事件循环，中间件按
+ * `0x0009 finalize_timeout_ms`（默认 30 s）兜底。
  *
  * 线程：应用线程调用。**不得在中间件回调内调用**。
  * 参数：writer 非 NULL，且 `cts_file_writer` 的必需成员必须提供；callback 非 NULL
