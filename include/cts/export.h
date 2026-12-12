@@ -15,11 +15,13 @@
  *
  * 漏掉包裹不会编译失败，只会在 C++ 下变成 C++ 修饰名——链接期才报错，且报错信息
  * 指向一个看起来完全正确的函数名。所以这条是硬规矩。
+ *
+ * 只支持 GCC / Clang：目标是嵌入式 Linux（ARM64/AMD64），开发与交叉编译工具链
+ * 都是 GCC 系。没有 Windows 分支——写了也是没人验证的死代码。
+ * 换编译器（例如某个私有的嵌入式工具链）需要重新确认这条宏与 08 的 soname 规则。
  */
 
-#if defined(_WIN32)
-#  define CTS_API __declspec(dllexport)
-#elif defined(__GNUC__) || defined(__clang__)
+#if defined(__GNUC__) || defined(__clang__)
 #  define CTS_API __attribute__((visibility("default")))
 #else
 #  define CTS_API

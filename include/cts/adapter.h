@@ -16,13 +16,15 @@ typedef uint8_t cts_link_id;
  * CAN 帧 ID 里 TTL 占 3 位，故上限为 7。 */
 enum { CTS_INITIAL_TTL = 7 };
 
-/* 链路地址。内容由链路自己解释：
- * - IP：4 字节地址 + 2 字节端口
- * - CAN：本端接口标识（CAN 帧里没有对端地址位，见 02-线格式）
- * - 串口：1 字节端口号
- * - FC-AE-ASM：3 字节 port ID
- * - 回环：本机应用端点标识
- * length 之后的 bytes 一律为 0（便于整体比较与日志打印）。 */
+/* 链路地址：一条链路上「发给谁」的地址。内容由链路自己解释：
+ * - IP：4 字节地址 + 2 字节端口（length = 6）
+ * - CAN：不进地址簿，`send` 时本字段不使用（length = 0）
+ * - 串口：1 字节端口号（length = 1）
+ * - FC-AE-ASM：3 字节 port ID（length = 3）
+ * - 回环：bytes[0] = 目标应用号（length = 1）；路径由 (本节点号, 该应用号) 派生
+ *
+ * length 之后的 bytes 一律为 0（便于整体比较与日志打印）。
+ * **本端地址不在这里**——本端从哪发由 `configure` 的 params 决定（见下）。 */
 typedef struct cts_link_addr {
     uint8_t bytes[8];
     uint8_t length;
@@ -34,10 +36,12 @@ typedef struct cts_link_caps {
     /* 单个链路帧能承载的**载荷片段**字节数（不含链路头）。 */
     uint16_t max_payload;
 
-    /* 该链路一帧流最多能切多少片。CAN 上受帧 ID 的 frag 位宽限制（4096），
-     * IP/串口/FC 上由链路头的 16 位 frag 决定（65536）。
+    /* 本链路一帧流**最多能切多少片**：合法的 frag_index 取值是
+     * 0 .. max_frag_index-1。CAN 上受帧 ID 的 frag 位宽限制（12 位 → 4096 片），
+     * IP/串口/FC 上由链路头的 frag 位宽决定（65536 片）。
      *
-     * 中间件据此判断「这条消息在该链路上能不能发出」，而不是静默截断 frag_index。 */
+     * 名字沿用旧版（`index`），语义是**片数上限**——中间件用它判断「这条消息在该
+     * 链路上能不能发出」，而不是静默截断 frag_index。 */
     uint32_t max_frag_index;
 } cts_link_caps;
 
@@ -92,6 +96,8 @@ typedef struct cts_receive_sink {
      * 线程：**在中间件线程上执行**（由 drain 调用），适配器不得跨越自己的线程边界
      * 调用它。若适配器内部有中断/回调线程或驱动回调，必须先把帧缓冲进自己的队列，
      * 等中间件调用 drain 时再交付。
+     * 可重入/阻塞：不得阻塞、不得重入中间件。
+     * 可调用接口：**本回调里不得调用任何公共 cts_* 接口**（含同步接口，会自死锁）。
      * 所有权：src 与 frame 及其 payload 在返回前有效；中间件需要保留时自行复制。
      * 帧序：必须与接收顺序一致（见 cts_adapter 的帧序契约）。 */
     void (*on_frame)(void* self, cts_link_id link, const cts_link_addr* src,
@@ -100,9 +106,10 @@ typedef struct cts_receive_sink {
     /* 链路状态变化。
      *
      * 线程：**可在任意线程调用**，中间件负责转投到自己的事件循环。
-     * 所有权：不传任何指针，无需复制。
-     * 错误语义：返回值被忽略；重复上报同一状态是允许的（幂等）。 */
-    void (*on_link_state_changed)(void* self, cts_link_id link, int up);
+     * 可重入/阻塞：不得阻塞；重复上报同一状态是允许的（幂等）。
+     * up：**必须为 0 或 1**。
+     * 返回值：无（状态上报不需要确认；中间件失败也不会告诉适配器）。 */
+    void (*on_link_state_changed)(void* self, cts_link_id link, uint8_t up);
 } cts_receive_sink;
 
 /* 新链路接进中间件的唯一 seam。
@@ -112,7 +119,8 @@ typedef struct cts_receive_sink {
  * 发布的，所以不引进「结构体大小」版本字段——那只会多一条每个作者都可能填错的规矩。
  *
  * 生命周期：结构体与其 self 必须存活到 cts_node_destroy 返回之后。中间件只保存
- * 指针，不复制、不释放。
+ * 指针，不复制、不释放。（`cts_node_create` 的 adapters **数组**本身只被读一次，
+ * 返回后即可释放。）
  *
  * 线程契约：适配器**不得**自己调用 sink->on_frame。若适配器内部有中断/回调线程或
  * 驱动回调，必须先把帧缓冲进自己的队列，等中间件在它自己的线程上调用 drain。
@@ -121,68 +129,74 @@ typedef struct cts_receive_sink {
  * 接收顺序一致——CAN、串行链路、回环都天然满足；无法保证的链路（如并行多通道）
  * 必须由适配器自行重排后再交付。
  *
- * 标了「可为 NULL」的成员不提供时按下面写的默认行为处理；其余成员缺失会导致
- * cts_node_create 失败并在 err_buf 里说明是哪个适配器缺哪个成员。
+ * **成员缺失的处理**：除逐个注明「可为 NULL」的成员外，其余成员**必须提供**（不为
+ * NULL）。缺失或非法（例如 capabilities 返回 NULL、max_payload 为 0）时
+ * `cts_node_create` 失败，返回 `CTS_CONFIG_ERROR`，并在 err_buffer 里写明是哪个
+ * 适配器（按 name，name 本身缺失时按数组下标）缺哪个成员。
  */
 typedef struct cts_adapter {
-    /* 实现方自己的上下文，原样回传给下面每个成员。可为 NULL。 */
+    /* 实现方自己的上下文，原样回传给下面每个成员。**可为 NULL**。 */
     void* self;
 
-    /* 链路名，必须与配置 links[].name 一致。
+    /* 【必需】链路名，必须与配置 links[].name 一致。
      *
      * 中间件在启动时按**名字**把适配器与配置里的链路绑定，而不是按传入数组的
      * 下标——下标绑定意味着少注册、多注册或顺序变化都会导致全机转发错乱，
-     * 且启动自检查不出来。名字不匹配直接拒绝启动。
+     * 且启动自检查不出来。名字不匹配直接拒绝启动（CTS_CONFIG_ERROR）。
      *
-     * 返回静态字符串，实例存活期间有效。 */
+     * 返回 NUL 结尾的静态字符串，实例存活期间有效、内容不得变。 */
     const char* (*name)(void* self);
 
-    /* 本链路能力。
+    /* 【必需】本链路能力。
      *
-     * 线程：在启动阶段由中间件调用，之后不再调用；适配器应在首次调用时算好并返回
+     * 线程：在启动阶段由中间件调用，之后可能再次调用（诊断）；适配器应算好并返回
      * 指向自身成员的指针（**不得每次调用返回不同的值**）。
-     * 所有权：返回适配器自己持有的存储，**中间件不释放**；up 之后数据不得再变。 */
+     * 所有权：返回适配器自己持有的存储，**中间件不释放**；start 之后数据不得再变。
+     * 返回 NULL 或 max_payload == 0 视为配置错误，`cts_node_create` 失败。 */
     const cts_link_caps* (*capabilities)(void* self);
 
-    /* 接收本链路的绑定信息。由中间件在 start 之前调用一次。
+    /* 【可为 NULL，等价于总是返回 CTS_OK】接收本链路的绑定信息，由中间件在 start
+     * 之前调用一次。
      *
      * 参数含义：
-     * - link     本链路的编号（配置里分配，0–15）
+     * - link       本链路的编号（配置里分配，0–15）
      * - node_id / app_id  本实例身份（回环适配器靠它派生自己的 socket 路径）
-     * - local    **本端链路地址**——IP 适配器据此 bind addr:port，串口据此打开
-     *            /dev/ttySx，FC 据此绑定 port ID。这是适配器唯一的地址来源，
-     *            它自己不会去读配置文件。
-     * - params   本链路的硬件参数块（按 type 定长，见 05-配置格式）
+     * - params     **本端链路参数块**，按 `type` 定长（见 05-配置格式）。这是适配器
+     *              唯一的「从哪发」来源：IP 据此 bind，串口据此打开 /dev/ttySx，
+     *              FC 据此绑定 port ID，CAN 据此打开接口并取 id_base。适配器自己
+     *              解析这个块，**中间件不解释其内容、也不做校验**。
      *
-     * 三者都不会被适配器持有引用的必要——实现应在返回前把它需要的部分复制走。
-     * **可为 NULL**，等价于总是返回 CTS_OK。 */
+     * 参数本身归中间件内部所有：适配器需要保留必须在返回前复制。
+     * 返回非 CTS_OK 会让 cts_node_create 失败（映射为 CTS_CONFIG_ERROR）。 */
     cts_status (*configure)(void* self, cts_link_id link, uint8_t node_id,
-                            uint8_t app_id, const cts_link_addr* local,
-                            cts_bytes params);
+                            uint8_t app_id, cts_bytes params);
 
-    /* 若本链路有可轮询的描述符（eventfd / socket / tty），返回它；没有返回 -1。
+    /* 【可为 NULL，等价于恒返回 -1】若本链路有可轮询的描述符（eventfd / socket /
+     * tty），返回它；没有返回 -1。
      *
      * 语义：**电平触发**——只要还有帧可读就必须保持可读。所谓「读空」由 drain
-     * 保证：drain 返回 0 表示当前确实没有帧了。无 fd 的链路退化为按配置的定时器 drain。
-     * **可为 NULL**，等价于恒返回 -1。 */
+     * 保证：drain 返回 0 表示当前确实没有帧了。无 fd 的链路退化为按配置的定时器 drain。 */
     int (*wake_fd)(void* self);
 
-    /* 由中间件调用一次。link 为配置里分配的编号，sink 用于交付帧与状态变化。
+    /* 【必需】由中间件调用一次。link 为配置里分配的编号，sink 用于交付帧与状态变化。
      *
-     * sink 指针在 stop 返回之前有效，适配器不得保存超过这个范围。 */
+     * sink 指针在 stop 返回之前有效，适配器不得保存超过这个范围。
+     * 返回非 CTS_OK 会让 `cts_node_start` 失败；**已 start 成功的其他适配器会被
+     * 依次 stop**，不会留下半个启动的实例。 */
     cts_status (*start)(void* self, cts_link_id link, const cts_receive_sink* sink);
 
-    /* 由中间件调用一次。**返回后不得再通过 sink 交付任何东西**。 */
+    /* 【必需】由中间件调用一次。**返回后不得再通过 sink 交付任何东西**。
+     * 未 start 的适配器也允许调用（应实现为空操作）。 */
     void (*stop)(void* self);
 
-    /* 由中间件在其线程上调用：最多交付 max_frames 个链路帧。
+    /* 【必需】由中间件在其线程上调用：最多交付 max_frames 个链路帧。
      * 返回本次实际交付数；返回值应小于等于 max_frames。
      *
      * 上限的存在是为了让事件循环能执行「每链路每轮配额」（06-资源预算）——
      * 否则一条积压几千帧的链路会独占整轮时间预算。 */
     size_t (*drain)(void* self, size_t max_frames);
 
-    /* 发一个链路帧。dst 的格式由本链路自己解释。
+    /* 【必需】发一个链路帧。dst 的格式由本链路自己解释（见 cts_link_addr）。
      *
      * 契约：
      * - **必须非阻塞**。返回后适配器不得再引用 frame->payload。
@@ -192,10 +206,12 @@ typedef struct cts_adapter {
     cts_status (*send)(void* self, const cts_link_addr* dst,
                        const cts_link_frame* frame);
 
-    /* 链路健康与计数。**可在任意线程调用**，适配器需内部保证一致性。
+    /* 【必需】链路健康与计数。**可在任意线程调用**，适配器需内部保证一致性。
      *
+     * 必须填满 out 的**全部**字段（包括 up：0 或 1）——中间件不预填默认值，
+     * 漏填等于上报了一个错误的状态。
      * 用出参而不是返回指针：中间件要的是一份一致的拷贝，返回内部指针会在
-     * 并发读写时撕裂。out 由调用方持有并初始化。 */
+     * 并发读写时撕裂。 */
     void (*stats)(void* self, cts_link_stats* out);
 } cts_adapter;
 

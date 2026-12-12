@@ -21,11 +21,10 @@ typedef struct loopback_adapter {
     cts_link_caps caps;
     cts_link_id link;
     const cts_receive_sink* sink;
-    cts_link_addr local;
 } loopback_adapter;
 
 static loopback_adapter g_loopback = {
-    {1400, 65536}, 0, NULL, {{0}, 0},
+    {1400, 65536}, 0, NULL,
 };
 
 static const char* loopback_name(void* self) {
@@ -40,14 +39,12 @@ static const cts_link_caps* loopback_capabilities(void* self) {
 
 static cts_status loopback_configure(void* self, cts_link_id link,
                                      uint8_t node_id, uint8_t app_id,
-                                     const cts_link_addr* local,
                                      cts_bytes params) {
     loopback_adapter* adapter = (loopback_adapter*)self;
-    (void)node_id;
+    (void)node_id; /* 真实实现用它派生 bind 的 unix:///run/cts/<node>-<app>.sock */
     (void)app_id;
-    (void)params;
+    (void)params; /* 回环链路 params 为 0 字节 */
     adapter->link = link;
-    adapter->local = *local;
     return CTS_OK;
 }
 
@@ -85,7 +82,9 @@ static cts_status loopback_send(void* self, const cts_link_addr* dst,
 
 static void loopback_stats(void* self, cts_link_stats* out) {
     (void)self;
+    /* 必须填满全部字段（含 up），中间件不预填默认值。 */
     memset(out, 0, sizeof(*out));
+    out->up = 1;
 }
 
 static const cts_adapter g_loopback_vtable = {
@@ -198,8 +197,8 @@ static cts_status on_query_task(void* user, const cts_request_context* context,
                                 cts_bytes request, cts_responder responder) {
     (void)user;
     (void)request;
-    printf("来自节点 %u 应用 %u 的请求（req=%u）\n", context->source.peer.node,
-           context->source.peer.app, context->request_id);
+    printf("来自节点 %u 应用 %u 的请求（req=%u，类型=%u）\n", context->source.node,
+           context->source.app, context->request_id, context->app_type);
 
     if (g_pending_count >= kPendingMax) {
         return CTS_REJECTED; /* 中间件会把 responder 置为失效 */
@@ -217,11 +216,18 @@ static void on_response(void* user, cts_status status, cts_bytes response) {
 static void on_transfer(void* user, cts_transfer_id transfer_id,
                         cts_transfer_state state, cts_status status,
                         const cts_transfer_progress* progress) {
-    (void)user;
+    (void)user; /* progress 永不为 NULL，可无条件解引用 */
     printf("传输 %u: state=%u status=%s %llu/%llu\n", transfer_id,
            (unsigned)state, cts_status_str(status),
            (unsigned long long)progress->offset,
            (unsigned long long)progress->total);
+}
+
+static void on_log(void* user, const cts_log_record* record) {
+    (void)user;
+    /* message 不是 NUL 结尾，必须用 message_len。 */
+    printf("日志[%u] %s: %.*s\n", (unsigned)record->level, record->module,
+           (int)record->message_len, record->message);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -251,6 +257,7 @@ int main(void) {
         cts_node_destroy(node);
         return 1;
     }
+    cts_node_set_log_sink(node, on_log, /*user=*/NULL, CTS_LOG_INFO);
     status = cts_node_start(node);
     if (status != CTS_OK) {
         printf("启动失败: %s\n", cts_status_str(status));
@@ -263,6 +270,7 @@ int main(void) {
     if (status != CTS_OK) {
         printf("登记资源失败: %s\n", cts_status_str(status));
     }
+    printf("本实例：节点 %u 应用 %u\n", cts_node_id(node), cts_node_app_id(node));
 
     /* 对端：节点 1 上的应用 2，应用类型 1 */
     {
@@ -285,17 +293,21 @@ int main(void) {
             }
         }
 
-        /* 异步调用 */
+        /* 异步调用：正常流程是等 callback，不是发完就撤 */
         {
             uint16_t request_id = 0;
             const cts_bytes request = {(const uint8_t*)kQuery, sizeof(kQuery) - 1};
 
-            status = cts_node_call(node, target, request, /*timeout_ms=*/30000,
+            status = cts_node_call(node, target, request, /*timeout_ms=*/0,
                                    on_response, /*user=*/NULL, &request_id);
             if (status != CTS_OK) {
                 printf("异步请求失败: %s\n", cts_status_str(status));
-            } else if (cts_node_cancel(node, target.peer, request_id) == CTS_OK) {
-                printf("请求 %u 已撤销\n", request_id);
+            } else {
+                printf("请求 %u 已发出（timeout_ms=0 表示用配置默认值）\n",
+                       request_id);
+                /* 撤销接口的形状验证：只有在应用主动放弃时才用。
+                 * 真实流程不会紧跟着撤 —— 这里演示签名，不管返回值。 */
+                (void)cts_node_cancel(node, target.peer, request_id);
             }
         }
 
@@ -305,12 +317,14 @@ int main(void) {
 
             status = cts_node_receive_file(
                 node, target, /*resource_id=*/1u, /*expected_version=*/1,
-                &g_writer_vtable, /*start_offset=*/0, on_transfer, /*user=*/NULL,
-                &transfer_id);
+                &g_writer_vtable,
+                /*start_offset=*/0, /* 必须是块边界倍数，见 node.h 的说明 */
+                on_transfer, /*user=*/NULL, &transfer_id);
             if (status != CTS_OK) {
                 printf("拉取失败: %s\n", cts_status_str(status));
-            } else if (cts_node_cancel_transfer(node, transfer_id) == CTS_OK) {
-                printf("传输 %u 已取消\n", transfer_id);
+            } else {
+                /* 取消接口的形状验证；真实流程等 on_transfer 的终态。 */
+                (void)cts_node_cancel_transfer(node, transfer_id);
             }
         }
     }
@@ -325,6 +339,15 @@ int main(void) {
             (void)cts_responder_reply(node, g_pending[0], payload);
         }
     }
+    if (g_pending_count > 1) {
+        /* 放弃接口的形状：应用自己决定不应答时用 */
+        (void)cts_responder_abandon(node, g_pending[1], CTS_REJECTED);
+    }
+
+    printf("挂起请求数 %zu\n", cts_node_pending_request_count(node));
+
+    /* 撤销资源登记：返回后 reader 及其 self 可以立即释放 */
+    (void)cts_node_withdraw_resource(node, /*resource_id=*/1u);
 
     /* 诊断 */
     {

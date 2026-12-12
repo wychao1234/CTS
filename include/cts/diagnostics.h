@@ -105,6 +105,14 @@ typedef struct cts_link_diag {
     uint64_t no_route;        /* 转发表里没有目的节点 */
     uint64_t send_errors;     /* 适配器上报的链路错误 */
 
+    /* 线格式版本未知或保留标志非零而被丢弃的帧。**不能回传错误**（对端版本未知），
+     * 只能在这里计数并打一条日志——逐台 OTA 期间它是「新旧版本混跑」的唯一证据。 */
+    uint64_t bad_version;
+
+    /* 最后一个链路帧的 EOT 与端到端头的长度字段不一致而被丢弃的帧。
+     * 出现说明对端分片器有 bug 或链路把帧截断了。 */
+    uint64_t eot_length_mismatch;
+
     uint32_t inbound_flows;   /* 当前占用的重组流数 */
     uint32_t tx_queue_depth;
 
@@ -146,6 +154,11 @@ typedef struct cts_peer_diag {
  * 所有权：结构体与两个数组都归调用方；中间件只写不持有。
  * 错误语义：不会失败。数组不够时**快照仍然有效**，只是数组部分被截断，用
  * links_total / peers_total 判断。
+ *
+ * **数组容量怎么算**：
+ * - links_total 上限 = 配置 0x0003 链路表的条目数（≤ 16）；
+ * - peers_total 上限 = 配置 0x0007 节点名表的条目数（不含本机；最坏 254）。
+ *   对端集合就取自这张表——它是「全机节点名表」，不是动态发现的，因此容量可预算。
  */
 typedef struct cts_diag_snapshot {
     /* ---- 入参：调用方提供的输出数组，可为 NULL（此时容量必须为 0）---- */
