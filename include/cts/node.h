@@ -85,7 +85,8 @@ typedef struct cts_target {
  * **耗尽时的行为（写死，不留未定义）**：
  * - 实例标识 12 位用尽（同一进程第 4097 次成功 create）→ `cts_node_create` 返回
  *   `CTS_NO_MEMORY`，err_buffer 写明原因；
- * - 某槽位序列回绕 → 该槽位永久退役；所有槽位都退役 → 不再签发新凭据；
+ * - 某槽位序列回绕 → 该槽位永久退役；所有槽位都退役后**视同满表**处理：新入站请求
+ *   直接回 `RPC_RESPONSE(CTS_NO_MEMORY)` 并计 `cts_diag_snapshot.pending_full`；
  * - 挂起表满（`0x0009.pending_requests` 个槽位全占）→ 新入站请求直接回
  *   `RPC_RESPONSE(CTS_NO_MEMORY)`，并计 `cts_diag_snapshot.pending_full`。
  */
@@ -140,7 +141,7 @@ typedef void (*cts_response_cb)(void* user, cts_status status, cts_bytes respons
  *   - CTS_OK               已受理，调用方最终会收到这条应答（或链路失败）。
  *   - CTS_NOT_RUNNING      token 曾有效但已失效：**已经应答过、已经放弃、请求超时、
  *                          实例已停机**，或 token 不属于这个实例。
- *   - CTS_INVALID_ARGUMENT node 为 NULL，或载荷超过到发起方的路径上限（见 02-线格式）。
+ *   - CTS_INVALID_ARGUMENT node 为 NULL，或 `10 + 载荷` 超过到发起方的路径上限（见 02-线格式）。
  *   - CTS_NO_MEMORY        复制载荷时内存不足。
  * 注意：「重复应答」返回的是 CTS_NOT_RUNNING 而不是参数错误——凭据一旦用掉就作废，
  * 与「超时后迟到应答」是同一种局面，应用只需要一种处理分支。
@@ -291,7 +292,7 @@ CTS_API cts_status cts_node_register_handler(cts_node* node, uint8_t app_type,
  *
  *   | 情况                                          | 返回方式        | 是否调用 cb |
  *   |-----------------------------------------------|-----------------|-------------|
- *   | 参数非法（节点/应用号为 0、载荷超本链路上限、超路径消息上限）| CTS_INVALID_ARGUMENT | 不会 |
+ *   | 参数非法（节点/应用号为 0、`10 + 载荷` 超本链路上限或路径消息上限）| CTS_INVALID_ARGUMENT | 不会 |
  *   | 实例未启动或已关闭                            | CTS_NOT_RUNNING | 不会        |
  *   | 转发表里没有目的节点                          | CTS_NO_ROUTE    | 不会        |
  *   | 请求表 / 号空间已满                           | CTS_NO_MEMORY   | 不会        |
